@@ -1,0 +1,31 @@
+# runtime & data
+state/
+logs/
+models/
+workflows/
+uploads/
+outputs/
+*.log
+*.db
+
+# secrets / local config (never commit)
+config.json
+config.local.json
+.pc-bridge.md
+.mcp_http_token*
+.secrets*
+auth.json
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# android / build artifacts
+*.apk
+*.idsig
+*.keystore
+build/

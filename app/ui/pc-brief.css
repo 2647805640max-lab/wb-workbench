@@ -1,0 +1,181 @@
+/* 私人工作台 0.0.1 · 简报视图样式（pc-brief.css）
+   只服务 #briefRoot：每日新闻详读 + GitHub 每日热榜。使用壳的 CSS 变量并带兜底。 */
+
+#briefRoot { height: 100%; min-height: 0; overflow: hidden; }
+
+.view--brief { overflow: hidden; }
+
+.br-page {
+  height: 100%; min-height: 0;
+  display: flex; flex-direction: column;
+  color: var(--text, #e8eefc);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.br-bar {
+  flex: 0 0 auto;
+  display: flex; align-items: center; gap: 8px;
+  padding: 2px 16px 8px;
+}
+.br-bar__title { font-size: 16px; font-weight: 700; color: var(--text, #e8eefc); }
+.br-bar__meta {
+  flex: 1 1 auto; min-width: 0;
+  color: var(--text-muted, #7f8ea8); font-size: 11px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.br-btn {
+  flex: 0 0 auto;
+  height: 30px; padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong, rgba(255,255,255,.18));
+  background: transparent;
+  color: var(--text-secondary, #b6c3da);
+  font-size: 12px; font-weight: 600;
+  cursor: pointer;
+}
+.br-btn:active { background: var(--surface-hover, rgba(255,255,255,.06)); }
+
+.br-scroll {
+  flex: 1 1 auto; min-height: 0;
+  overflow-y: auto; -webkit-overflow-scrolling: touch;
+  padding: 0 16px 26px;
+  scrollbar-width: none;
+}
+.br-scroll::-webkit-scrollbar { display: none; }
+
+.br-note {
+  color: var(--text-muted, #7f8ea8);
+  font-size: 11.5px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface, rgba(255,255,255,.04));
+  border: 1px solid var(--border, rgba(255,255,255,.08));
+}
+
+.br-empty {
+  color: var(--text-muted, #7f8ea8);
+  font-size: 12.5px;
+  padding: 18px 4px;
+  text-align: center;
+}
+
+.br-sec { margin-bottom: 18px; }
+.br-sec__head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  margin: 0 2px 8px;
+}
+.br-sec__title { font-size: 14px; font-weight: 700; color: var(--text-strong, var(--text, #e8eefc)); }
+.br-sec__meta { font-size: 11px; color: var(--text-muted, #7f8ea8); white-space: nowrap; }
+
+.br-item {
+  border-radius: 12px;
+  background: var(--surface, rgba(255,255,255,.04));
+  border: 1px solid var(--border, rgba(255,255,255,.08));
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+.br-item__head {
+  width: 100%;
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 11px 12px;
+  background: transparent; border: 0;
+  color: inherit; text-align: left;
+  font: inherit; cursor: pointer;
+}
+.br-item__n {
+  flex: 0 0 auto;
+  min-width: 18px; height: 18px; line-height: 18px;
+  border-radius: 6px;
+  background: var(--accent-soft, rgba(122,162,255,.14));
+  color: var(--accent, #7aa2ff);
+  font-size: 11px; font-weight: 700; text-align: center;
+  margin-top: 2px;
+}
+.br-item__title { flex: 1 1 auto; font-weight: 600; }
+.br-item__chev {
+  flex: 0 0 auto; width: 14px; height: 14px; opacity: .55;
+  transition: transform .18s ease;
+  margin-top: 3px;
+}
+.br-item.is-open .br-item__chev { transform: rotate(180deg); }
+.br-item__body { padding: 0 12px 12px; border-top: 1px solid var(--border, rgba(255,255,255,.08)); padding-top: 8px; }
+.br-item__label {
+  font-size: 11px; font-weight: 700; letter-spacing: .04em;
+  color: var(--accent, #7aa2ff);
+  margin: 6px 0 3px;
+}
+.br-item__p { margin: 0; color: var(--text-secondary, #b6c3da); font-size: 13px; line-height: 1.65; }
+.br-quote {
+  margin: 0; white-space: pre-wrap; word-break: break-word;
+  font-family: inherit; font-size: 12.5px;
+  color: var(--text-secondary, #b6c3da);
+}
+
+.br-gh__row {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--border, rgba(255,255,255,.08));
+}
+.br-gh__row:last-child { border-bottom: 0; }
+.br-gh__rank {
+  flex: 0 0 auto; width: 20px;
+  text-align: right;
+  color: var(--text-muted, #7f8ea8);
+  font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+}
+.br-gh__main { flex: 1 1 auto; min-width: 0; }
+.br-gh__name { font-weight: 600; word-break: break-word; }
+.br-gh__desc { color: var(--text-secondary, #b6c3da); font-size: 12.5px; margin-top: 1px; word-break: break-word; }
+.br-gh__meta { color: var(--text-muted, #7f8ea8); font-size: 11px; margin-top: 2px; }
+
+/* 4 个页签时略收窄，避免挤掉右侧引擎状态 */
+#modeSeg .seg__btn { padding: 0 10px; }
+
+@media (max-width: 360px) {
+  #modeSeg .seg__btn { padding: 0 8px; font-size: 12px; }
+  #modeSeg .seg__btn .icon { width: 13px; height: 13px; }
+}
+
+
+/* ===== 2026-12-16 新增：QIS 因子打分（嵌在「持仓 / 大盘收盘」卡里，说人话） ===== */
+.br-qis {
+  margin-top: 10px; padding-top: 10px;
+  border-top: 1px dashed var(--border-strong, rgba(255,255,255,.16));
+}
+.br-qis__head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.br-qis__title { font-size: 13px; font-weight: 700; color: var(--text-strong, var(--text, #e8eefc)); }
+.br-qis__meta { font-size: 11px; color: var(--text-muted, #7f8ea8); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.br-qis__lead { margin: 6px 0 7px; font-size: 12.5px; line-height: 1.6; color: var(--text-secondary, #b6c3da); }
+.br-qis__lead b { color: var(--text, #e8eefc); font-weight: 600; }
+.br-qis__how { margin: 0 0 8px; font-size: 12px; color: var(--text-muted, #7f8ea8); }
+.br-qis__how summary { cursor: pointer; color: var(--text-secondary, #b6c3da); }
+.br-qis__how ul { margin: 6px 0 0; padding-left: 18px; }
+.br-qis__how li { margin: 3px 0; line-height: 1.55; }
+.br-qis__how-note { margin: 5px 0 0; }
+.br-qis__sub { margin: 4px 0; font-size: 11.5px; color: var(--text-muted, #7f8ea8); }
+.br-qis__list { list-style: none; margin: 0 0 6px; padding: 0; }
+.br-qis__row { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
+.br-qis__rk { flex: none; width: 14px; text-align: right; font-size: 11px; color: var(--text-muted, #7f8ea8); font-variant-numeric: tabular-nums; }
+.br-qis__nm { flex: 0 1 auto; max-width: 42%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; color: var(--text, #e8eefc); }
+.br-qis__bar { flex: 1 1 auto; min-width: 24px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.08); overflow: hidden; }
+.br-qis__bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent, #7aa2ff); }
+.br-qis__sc { flex: none; width: 26px; text-align: right; font-size: 12px; font-weight: 700; color: var(--text, #e8eefc); font-variant-numeric: tabular-nums; }
+.br-qis__bottom { margin: 4px 0 8px; font-size: 12px; line-height: 1.55; color: var(--text-secondary, #b6c3da); }
+.br-qis__bottom span { color: var(--text-muted, #7f8ea8); }
+.br-qis__all summary { cursor: pointer; font-size: 12px; color: var(--accent, #7aa2ff); }
+.br-qis__full { list-style: none; margin: 6px 0 0; padding: 0; columns: 2; column-gap: 14px; }
+.br-qis__full li { display: flex; gap: 4px; align-items: baseline; font-size: 11.5px; line-height: 1.7; color: var(--text-secondary, #b6c3da); break-inside: avoid; }
+.br-qis__frk { flex: none; width: 18px; text-align: right; color: var(--text-muted, #7f8ea8); font-variant-numeric: tabular-nums; }
+.br-qis__fnm { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-qis__fsc { flex: none; color: var(--text, #e8eefc); font-variant-numeric: tabular-nums; }
+.br-qis__stale { margin: 8px 0 0; padding: 5px 8px; border-radius: 8px; font-size: 11.5px; color: #ffd58a; background: rgba(255,190,90,.08); }
+.br-qis__warn { margin: 8px 0 0; padding: 6px 8px; border-radius: 8px; font-size: 11.5px; line-height: 1.6;
+  color: var(--text-muted, #7f8ea8); background: var(--surface, rgba(255,255,255,.04));
+  border: 1px solid var(--border, rgba(255,255,255,.08)); }
+.br-qis__warn b { color: var(--text-secondary, #b6c3da); font-weight: 600; }
+.br-qis__src { margin: 4px 0 0; font-size: 10.5px; color: var(--text-muted, #7f8ea8); }
+.br-qis__err { margin-top: 4px; font-size: 12px; color: var(--text-muted, #7f8ea8); }

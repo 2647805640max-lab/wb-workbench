@@ -1,0 +1,115 @@
+{
+  "_comment": "工作台远程 API（PC 侧）。改完重启 wb_api.py 生效。",
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8210,
+    "_说明": "0.0.0.0 = 局域网可达。公网暴露必须走隧道(Tailscale/cpolar) + 令牌鉴权，别直接做 NAT 转发。"
+  },
+  "auth": {
+    "token": "",
+    "_说明": "留空 = 首次启动自动生成 32 位十六进制令牌并写回本文件。手机插件填这个值。"
+  },
+  "links": {
+    "tailnet": "http://100.64.0.1:8210",
+    "public": "https://workbench.example.com:8443",
+    "_说明": "2026-12-10 新增：/api/health 的 links 字段用这两条做后台自检（每 60 秒，结果是缓存）。tailnet = tailscale serve 裸 TCP 转发到回环 8210（8210 仍只绑 127.0.0.1，安全边界不变）；public = VPS Caddy 8443 → SSH 反向隧道 → wb_pubproxy 8219。留空 = 不自检那一路。改完重启 wb_api 生效。"
+  },
+  "comfy": {
+    "base": "http://127.0.0.1:8192",
+    "workflow": "workflows/moss_txt2img.json",
+    "timeout_sec": 600,
+    "max_concurrent": 1,
+    "min_free_vram_mb": 2000,
+    "block_llm_process": true,
+    "block_other_comfy_port": 8191,
+    "_说明": "8192 = MOSS-Image 实例（<COMFYUI_DIR> 文本模型进程在跑就拒绝出图（2026-11-30 整机崩溃的直接原因）② 另一个 ComfyUI 实例（8191）在跑就拒绝（沿用 vram_lock.py 的规则）③ 空闲显存低于 min_free_vram_mb 就拒绝。模板必须用 moss_image_sft_int8_split.safetensors。"
+  },
+  "llm": {
+    "base": "http://127.0.0.1:18102",
+    "model": "qwen4",
+    "timeout_sec": 300,
+    "_说明": "llama-server 的 OpenAI 兼容端口。默认模型 = Qwen4-35B-A3B（unsloth UD-IQ4_XS，alias=qwen4；2026-12-05 前是 qwen36）。实测 21-29 tok/s，128K 上下文。★ 默认只跑文本模型；出图模型（MOSS-Image, ComfyUI 8192）不常驻，需要时 POST /api/mode {\"mode\":\"image\"} 切过去，该接口先停 llama-server 再起 ComfyUI（8GB 显存放不下两个，2026-11-30 整机崩溃的直接原因）。"
+  },
+  "defaults": {
+    "width": 1024,
+    "height": 1024,
+    "steps": 50,
+    "cfg": 3.0,
+    "sampler_name": "euler",
+    "scheduler": "sgm_uniform",
+    "shift": 5.0,
+    "negative": "",
+    "max_tokens": 2048,
+    "temperature": 0.7,
+    "_说明": "出图参数取自 MOSS-Image 官方工作流（shift 5 / CFG 3 / 50 步 / euler+sgm_uniform）；实测 768x768/25 步≈80 秒，1024x1024/50 步≈251 秒。max_tokens 从 1024 提到 2048：Qwen3.6 是 35B MoE，1024 太短。",
+    "max_images": 6,
+    "lora": {
+      "enabled": true,
+      "name": "moss\\MossM4lfoid.safetensors",
+      "strength": 0.6,
+      "trigger": "M4lfoid",
+      "_说明": "C站下载的 Malfoid LoRA，默认挂在每张图上（强度 0.6：0.4 看不出来、0.8 开始面条脸、1.0 塑料感）。关掉只需把 enabled 改 false，工作流会恢复成原样。"
+    }
+  },
+  "modes": {
+    "_说明": "8GB 显存：文本模型和出图模型**不能同时加载模型**，但两个进程可以共存。新策略（2026-12-02）：ComfyUI 常驻不杀，切文本时用 /free 卸掉它的模型腾显存；切出图时停 llama，ComfyUI 按需重载。",
+    "image": {
+      "start": "start_comfy.cmd",
+      "stop_images": [
+        "llama-server.exe",
+        "llama-cli.exe",
+        "llama-completion.exe",
+        "strata.exe",
+        "strata-vision.exe"
+      ],
+      "stop_ports": [
+        18102
+      ],
+      "probe": "comfy",
+      "wait_sec": 300,
+      "min_free_ram_mb": 6000,
+      "_说明": "出图模式：MOSS-Image（ComfyUI 8192）。**不常驻**，只在需要出图时切过来；切过去前会停 llama-server.exe（stop_images），起 ComfyUI 前还要过三道显存闸门（文本模型进程在跑 → 拒；8191 另一个实例在跑 → 拒；空闲显存 < 2000MB → 拒）。出图完可以切回 text 模式。",
+      "reuse_if_up": true,
+      "free_comfy": false,
+      "_说明2": "2026-12-02 改：出图前先探测 8192；ComfyUI 已经在跑就直接复用（不重启进程），模型会在提交任务时自动重载。只有它没起来时才执行 start_comfy.cmd。"
+    },
+    "text": {
+      "start": "start_llm_gpu_strata.cmd",
+      "stop_images": [],
+      "stop_ports": [],
+      "probe": "llm",
+      "wait_sec": 900,
+      "min_free_ram_mb": 6000,
+      "_说明": "默认模式：Qwen4-35B-A3B（unsloth UD-IQ4_XS，2 shards），-ngl 99 --n-cpu-moe 28 -c 131072 -ctk/-ctv q8_0 -t 16 + MTP(n=1)。冷启 18s，显存 7.7GB，暖机后工作集约 24GB（engram 缓存，非泄漏）。alias=qwen4（2026-12-05 改，原 qwen36；llama-server 不校验 model 字段）。",
+      "_互斥说明": "★ 切回文本模式会先停掉 8192 上的 ComfyUI（出图模型）。8GB 显存放不下 Qwen4 + MOSS-Image 同时常驻 —— 2026-11-30 整机崩溃的直接原因。所以出图完必须切回 text 模式，文本模型才能起来。",
+      "free_comfy": true,
+      "reuse_if_up": false,
+      "_说明2": "2026-12-02 改：切回文本**不再杀死** ComfyUI 进程，改为 POST /free 卸载它的模型（实测 0.0 秒释放 5280 MiB，ComfyUI 空载只占 120 MiB）。这样避免反复起停进程导致实例/浏览器页面堆积。",
+      "_qwen4": "2026-12-04：切到 Qwen4-35B-A3B（unsloth UD-IQ4_XS）。★ 2026-12-05：Qwen3.6 全部模型已从本机删除（D 盘腾出 69GB），start_llm_gpu.cmd / start_llm_gpu_abil.cmd / start_llm_cpu.cmd 指向的文件已不存在，**回滚到 Qwen3.6 已不可能**；回滚选项只剩官方 Qwen4（本脚本）或 Qwen4-Heretic。",
+      "_heretic": "2026-12-04 晚：切到 Qwen4-35B-A3B-Heretic（synthetic0x IQ4_XS，abliterated）。sha256 已实测校验通过。切换：_switch_model.py heretic --restart；回滚：official。备份 config.json.bak-before-heretic。",
+      "_preset": "strata",
+      "_backend": "strata-qwen4",
+      "_strata_preset": "qwen4-abl-128k",
+      "_backend_note": "2026-12-20: 文本后端切到 Strata（Qwen4-35B-A3B UD-IQ4_XS 128K，MTP，int8 KV，port 18102）。2026-12-25: 生产模型换成同引擎的破限版（abliterated UD-IQ4_XS GGUF，preset qwen4-abl-128k，同 18102/128K/int8 KV/MTP；四用例 decode 中位 66.4/89.7/70.1/64.4 tok/s，与官方 prod 同档）。启动脚本 start_llm_gpu_strata.cmd → strata launch --preset qwen4-abl-128k。回滚：start_llm_gpu_strata_official.cmd（preset qwen4-prod-128k，官方 UD-IQ4_XS）。原 llama.cpp 的 official/heretic 脚本保留作手动回滚。"
+    },
+    "default": "text",
+    "_默认说明": "默认常驻 text（Qwen4-35B-A3B）。出图模型不常驻，按需切换。开机自启只起 text 模式；出图请求由 /api/mode 临时切到 image。"
+  },
+  "paths": {
+    "state": "state",
+    "images": "state/images",
+    "logs": "logs"
+  },
+  "agent": {
+    "_说明": "Qwen4 编排（2026-12-04）。思考开关与两套采样参数的来源见 model_profile.py 文档串。",
+    "thinking": true,
+    "effort_tool": "low",
+    "effort_final": "high",
+    "reasoning_reserve": 1536,
+    "ctx_limit_fallback": 16384,
+    "_ctx": "真实 n_ctx 以 llama-server /props 为准（agent 每轮启动时读，缓存 60s）；这里只是拿不到时的回退值。",
+    "_env": "WB_THINK / WB_EFFORT_TOOL / WB_EFFORT_FINAL / WB_REASONING_RESERVE / WB_TEMPLATE_KWARGS 可覆盖；WB_TEMPLATE_KWARGS=0 用于排障。",
+    "engine": "pi",
+    "_engine_note": "pi = 用 Pi(earnings/pi) 的 agent 循环 + 本机 MCP 工具（默认，实测快 1.5-3.5 倍）；custom = 原来的手写编排（回滚用）。环境变量 WB_ENGINE 可覆盖。Pi 通过 wb_mcp_server.py 调用工具，写操作闸门/证据门在 MCP 侧，Pi 绕不过去。"
+  }
+}

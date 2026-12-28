@@ -1,0 +1,87 @@
+# WB Workbench — 私人工作台（手机端 + PC 端）
+
+> 一个「随身手机壳 + 本地算力」的个人 AI 工作台：
+> **手机 App** 负责输入 / 展示 / 离线 ASR / 本地缓存与通知，**PC 端 `wb_api`** 负责会话、Agent 编排、工具执行、生图与任务队列。
+> 本仓库是从作者自用环境整理出来的**脱敏发布版**：所有令牌、IP、域名、账号、本机路径都已替换为占位符，个人数据（会话/持仓/日志/模型/安装包）一律未包含。
+
+```
+手机 App (com.local.workbench, WebView + Java 壳)
+   │  内嵌 LocalServer 127.0.0.1:8790  →  代理 /api/pc/*，注入 X-WB-Token
+   │  Tailscale 点对点  或  公网只读入口（加 X-WB-Origin: public）
+   ▼
+PC  wb_api.py  (aiohttp, 127.0.0.1:8210)   ← 本仓库 server/
+   ├─ 会话 / SSE 流式对话 / 任务队列 / 生图 / 上传出件 / 同步
+   ├─ Agent 编排  pi_engine.py → Pi CLI（或回退 agent.py）
+   ├─ 工具与闸门  wb_mcp_server.py / wb_mcp_http.py（MCP，18210 / 18211 / 18212）
+   └─ 模型后端    文本: OpenAI 兼容服务 (llama.cpp / Strata, 默认 127.0.0.1:18102)
+                  图像: ComfyUI (默认 127.0.0.1:8192)
+```
+
+## 目录
+
+| 路径 | 内容 |
+|---|---|
+| `server/` | PC 端 Python 服务与工具：`wb_api.py`（HTTP/SSE 主服务）、`agent.py`、`pi_engine.py`、`tools.py`、`tasks.py`、`jobstore.py`、`context_*.py`、`memory_*.py`、`rag_index.py`、`phone_outbox.py`、`device_auth.py` … 以及 `_test_*.py` / `tests/` 回归套件 |
+| `server/config.example.json` | 配置模板（复制为 `config.json` 后改 `auth.token`、模型地址等） |
+| `server/config/context.yaml` | 上下文拼装（四区 + 护栏 + 真值门）的阈值配置 |
+| `app/ui/` | 手机 WebView 前端的**真实源码**：`index.html` + `pc-core/pc-chat/pc-tasks/pc-image/pc-brief/pc-files` 的 js/css |
+| `app/android-src/` | Android 壳 `com.local.workbench` 的 Java 参考实现（由已构建 APK 用 jadx 反编译得到，仅供阅读/移植，非原始工程） |
+| `app/android-additions/` | 后期手写的原生模块源码：通知轮询、出件箱、语音 ASR、分享收件等 |
+| `app/build/` | 用 apktool 打补丁重建 APK 的脚本（改 smali / 替换 assets/ui / 合并 dex / 签名） |
+| `docs/` | 架构文档：`ARCHITECTURE-20261220.md`（总览）、`PI-ARCHITECTURE-20261222.md`（Agent 编排）、`context_architecture_v1.md`（上下文四区） |
+
+## 快速开始（PC 端）
+
+环境：Windows + Python 3.10+（Linux/macOS 也可，脚本里的 `.cmd` 需自行改写）。
+
+```bash
+cd server
+python -m pip install -r requirements.txt
+copy config.example.json config.json      # Linux/macOS: cp
+# 编辑 config.json：auth.token 留空则首次启动自动生成并写回；llm.base / comfy.base 按你的服务地址改
+python wb_api.py                           # 监听 127.0.0.1:8210
+```
+
+启动后：
+
+- 健康检查：`GET http://127.0.0.1:8210/api/health?lite=1`
+- 手机切换页：`http://127.0.0.1:8210/ui/mode?token=<你的令牌>`
+- 默认对话后端走 `agent.engine = "pi"`（Pi CLI）；没有 Pi 时把 `agent.engine` 改成别的值会回退到仓库内的 `agent.py` 编排实现。
+
+### 外部组件（都不在本仓库里，按需自备）
+
+| 组件 | 作用 | 配置键 |
+|---|---|---|
+| 文本模型服务：OpenAI 兼容接口（llama-server / Strata 等） | 对话与工具调用 | `config.json → llm.base`（默认 `http://127.0.0.1:18102`） |
+| ComfyUI 实例 | 生图（默认工作流 `workflows/moss_txt2img.json`，自备） | `config.json → comfy.base` |
+| Pi CLI（coding agent） | Agent 执行层 | `config.json → agent.engine`，`pi_engine.py` 内的 CLI 路径占位符 `<PI_CLI_DIR>` |
+| ONNX 嵌入模型 | 记忆/知识库向量检索 | `server/fetch_embed_onnx.py`、`fetch_embed_model.py` 可下载，放 `server/models/` |
+| `tf_dca` 上下文包（可选） | `context_regions.py` / `truth_gate.py` 是它的 facade，用 `WB_TF_DCA_DIR` 指向你的副本；缺省时 fail-open 退回内置简洁块 | 环境变量 `WB_TF_DCA_DIR` |
+| Tailscale（或任意隧道） | 手机跨网访问 PC | `config.json → links.tailnet / links.public` |
+
+## 安全模型（三道闸门）
+
+1. **鉴权**：所有接口要求 `X-WB-Token`（`config.json → auth.token`）；公网入口额外带 `X-WB-Origin: public`，服务端据此**强制只读**（工具集裁剪、禁写、禁执行）。
+2. **审批**：写操作与命令执行走「暂存 → 人工确认 → 生效」，`estop.py` 提供一键急停；`effect_ledger.py` 记录每个副作用。
+3. **沙箱与真值门**：`tools.py` 的路径白名单/禁区校验（`sandbox_tools.py`）、`truth_check.py` / `truth_gate.py` 拦截无证据断言；`memory_contract.py`、`handoff_store.py` 负责记忆与交接的结构化落盘。
+
+## 关于脱敏（读之前请知道）
+
+- 本仓库**不含**：`state/`、`logs/`、`models/`、`_phone_pull/`（APK 与解包产物）、真实 `config.json`、各类令牌文件、会话记录、持仓/财务数据、个人截图。
+- 文本里出现的 `<WB_ROOT>`、`<SANDBOX>`、`<LLM_MODELS>`、`<KB_DIR>`、`<PYTHON_DIR>`、`<TOOLS_DIR>`、`<ANDROID_SDK>`、`<PI_CLI_DIR>`、`<PLUGINS>`、`<STRATA_DIR>` 等是**本机路径占位符**，按你自己的目录替换。
+- IP / 域名已换成占位值：`100.64.0.1`（tailnet）、`203.0.113.10`、`*.example.com`、`198.51.100.7`。
+- 手机端默认令牌 `DEF_TOKEN`（`app/android-src/workbench/PcChat.java`）与 PC 端 `config.json → auth.token` 必须一致，发布版里已写成 `<WB_TOKEN>`，自行替换。
+- `app/android-src` 是反编译产物，变量名/内联常量不代表原始代码风格；要改 App 建议以 `app/ui/` + `app/android-additions/` 为准，再按 `app/build/` 的脚本方式重打包（需要自备基座 APK 与签名）。
+
+## 测试
+
+```bash
+cd server
+python _regress_all.py            # 全量回归总闸（部分套件需要活服务/模型，会自动 SKIP）
+python _test_orch_v2.py           # 单套离线自检
+python -m pytest tests/ -q        # phase1 可靠性单测
+```
+
+## License
+
+MIT — 见 `LICENSE`。

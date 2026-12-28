@@ -1,0 +1,325 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1960" height="1680" viewBox="0 0 1960 1680">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#070f1c"/><stop offset="0.55" stop-color="#0a1526"/><stop offset="1" stop-color="#081321"/></linearGradient>
+<radialGradient id="glow1" cx="0.15" cy="0.05" r="0.55"><stop offset="0" stop-color="#1b2b5a" stop-opacity="0.55"/><stop offset="1" stop-color="#1b2b5a" stop-opacity="0"/></radialGradient>
+<radialGradient id="glow2" cx="0.92" cy="0.08" r="0.5"><stop offset="0" stop-color="#0e3a44" stop-opacity="0.55"/><stop offset="1" stop-color="#0e3a44" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="1960" height="1680" fill="url(#bg)"/>
+<rect width="1960" height="1680" fill="url(#glow1)"/>
+<rect width="1960" height="1680" fill="url(#glow2)"/>
+<text x="44" y="66" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="44" fill="#f4f8ff" font-weight="700" text-anchor="start" opacity="1.0">私人工作台 · 整体架构</text>
+<text x="46" y="102" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="16.5" fill="#93a9c7" font-weight="400" text-anchor="start" opacity="1.0">手机 App（WebView 五视图 + 原生壳）  ·  传输（Tailscale / 公网）  ·  PC wb_api :8210  ·  Agent / MCP  ·  本地模型</text>
+<text x="1916" y="62" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="20" fill="#dbe8fa" font-weight="600" text-anchor="end" opacity="1.0">2026-12-20</text>
+<text x="1916" y="88" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" fill="#7f96b5" font-weight="400" text-anchor="end" opacity="1.0">wb_files13 · UI 2026-12-19.1 · wb_api 1.1.0 · protocol agent-1.2</text>
+<line x1="44" y1="116" x2="1916" y2="116" stroke="#22385a" stroke-width="1.2" opacity="1"/>
+<rect x="40" y="136" width="600" height="764" rx="18" fill="#0e1b2e" stroke="#2c3f6b" stroke-width="1.6" opacity="1.0"/>
+<rect x="40" y="136" width="6" height="764" rx="3" fill="#7c6cf5" stroke="#7c6cf5" stroke-width="0" opacity="1.0"/>
+<text x="62" y="174" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="22" fill="#c9b8ff" font-weight="700" text-anchor="start" opacity="1.0">① 手机 · 私人工作台 App</text>
+<text x="624" y="172" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.5" fill="#8b9fc2" font-weight="400" text-anchor="end" opacity="1.0">com.local.workbench · vc82 · 120.9 MB</text>
+<text x="62" y="196" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#6f88a8" font-weight="400" text-anchor="start" opacity="1.0">APK 包内：16 个 UI 文件（500 KB）+ 23 个 native 库（118 MB）</text>
+<rect x="54" y="208" width="572" height="274" rx="12" fill="#0b1728" stroke="#273d60" stroke-width="1.4" opacity="1.0"/>
+<text x="70" y="234" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="15" fill="#e8f1ff" font-weight="700" text-anchor="start" opacity="1.0">WebView 前端 · assets/ui</text>
+<text x="612" y="234" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.5" fill="#6f88a8" font-weight="400" text-anchor="end" opacity="1.0">单页 · 6 CSS · 8 JS</text>
+<rect x="70" y="246" width="100" height="28" rx="14.0" fill="#2c2a63" stroke="#5b58c8" stroke-width="1"/>
+<text x="120.0" y="264.5" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" fill="#e5edff" font-weight="500" text-anchor="middle" opacity="1.0">对话</text>
+<rect x="178" y="246" width="100" height="28" rx="14.0" fill="#1b2f4e" stroke="#2b466b" stroke-width="1"/>
+<text x="228.0" y="264.5" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" fill="#c3d4ec" font-weight="500" text-anchor="middle" opacity="1.0">生图</text>
+<rect x="286" y="246" width="100" height="28" rx="14.0" fill="#1b2f4e" stroke="#2b466b" stroke-width="1"/>
+<text x="336.0" y="264.5" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" fill="#c3d4ec" font-weight="500" text-anchor="middle" opacity="1.0">任务</text>
+<rect x="394" y="246" width="100" height="28" rx="14.0" fill="#1b2f4e" stroke="#2b466b" stroke-width="1"/>
+<text x="444.0" y="264.5" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" fill="#c3d4ec" font-weight="500" text-anchor="middle" opacity="1.0">简报</text>
+<rect x="502" y="246" width="100" height="28" rx="14.0" fill="#1b2f4e" stroke="#2b466b" stroke-width="1"/>
+<text x="552.0" y="264.5" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" fill="#c3d4ec" font-weight="500" text-anchor="middle" opacity="1.0">文件</text>
+<circle cx="73.2" cy="291.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="296" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">对话  SSE 流式 · Markdown · 思考/工具过程 · 附件 · 审批条 · 断线续跑</text>
+<circle cx="73.2" cy="314.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="319.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">生图  提示词/负面 · 比例/张数 · 步数/CFG/种子 · 图库/收藏/复现</text>
+<circle cx="73.2" cy="337.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="342.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">任务  资源条 · 未读折叠 · 类型+状态筛选 · 每页 20 卡</text>
+<circle cx="73.2" cy="360.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="365.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">简报  新闻详读 · GitHub 热榜 · 持仓大盘 · QIS 因子</text>
+<circle cx="73.2" cy="383.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="388.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">文件  电脑发来的图片/文件 · 大图查看 · 保存到手机</text>
+<circle cx="73.2" cy="406.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="411.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">设置  连接 · 模型切换 · 会话 · 系统自检 11 行 · 主题</text>
+<circle cx="73.2" cy="429.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="434.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">公共层  pc-core.js · marked + DOMPurify · SSE · 握手 · toast</text>
+<circle cx="73.2" cy="452.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="457.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">缓存  4 份 localStorage：brief / tasks / unread / outbox</text>
+<rect x="54" y="494" width="572" height="214" rx="12" fill="#0b1728" stroke="#273d60" stroke-width="1.4" opacity="1.0"/>
+<text x="70" y="520" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="15" fill="#e8f1ff" font-weight="700" text-anchor="start" opacity="1.0">原生壳（Java / Smali）</text>
+<circle cx="73.2" cy="541.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="546" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">MainActivity + WebView · wb:// 协议（voice / voice-stop / grant-storage）</text>
+<circle cx="73.2" cy="564.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="569.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">录音：AudioRecord 16k → PcVoiceAsr：sherpa-onnx + SenseVoiceSmall</text>
+<text x="84" y="587.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">int8（进程内、离线）</text>
+<circle cx="73.2" cy="605.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="610.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">通知：/api/notify → NotificationManager；WorkbenchService 前台保活</text>
+<circle cx="73.2" cy="628.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="633.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">权限：RECORD_AUDIO · POST_NOTIFICATIONS · 前台服务 · MANAGE_EXTERNAL_STORAGE</text>
+<circle cx="73.2" cy="651.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="656.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">旧残留：ShareActivity（text/plain → DSH-Notes/收件箱）· NotifListenerService</text>
+<circle cx="73.2" cy="674.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="679.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">离线 ASR 模型：files/asr-voice/ 239 MB（卸载 / 清数据会丢）</text>
+<rect x="54" y="720" width="572" height="166" rx="12" fill="#0b1728" stroke="#273d60" stroke-width="1.4" opacity="1.0"/>
+<text x="70" y="746" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="15" fill="#e8f1ff" font-weight="700" text-anchor="start" opacity="1.0">LocalServer · 127.0.0.1:8790（App 内 HTTP 网关）</text>
+<circle cx="73.2" cy="767.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="772" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">静态托管 assets/ui · Cookie 会话 · 对 WebView 暴露 /api/pc/*</text>
+<circle cx="73.2" cy="790.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="795.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">44 条 /api/pc/* 路由 → 加 X-WB-Token → PC base（PcShell / PcChat / PcOutbox）</text>
+<circle cx="73.2" cy="813.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="818.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">上传分块 · 图片存相册 · 文件存 Download/私人工作台 · 出件箱二进制</text>
+<circle cx="73.2" cy="836.8" r="2.1" fill="#5b7ca6"/>
+<text x="84" y="841.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#c9d8ed" font-weight="400" text-anchor="start" opacity="1.0">配置：App 私有 vault .pc-bridge.md（base / token / model，不回显）</text>
+<rect x="668" y="136" width="312" height="764" rx="18" fill="#101a2b" stroke="#4a3d2a" stroke-width="1.6" opacity="1.0"/>
+<rect x="668" y="136" width="6" height="764" rx="3" fill="#e0a94d" stroke="#e0a94d" stroke-width="0" opacity="1.0"/>
+<text x="688" y="174" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="22" fill="#ffd48a" font-weight="700" text-anchor="start" opacity="1.0">② 传输</text>
+<text x="688" y="198" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#6f88a8" font-weight="400" text-anchor="start" opacity="1.0">App 内 base 可配 · 自动握手选路</text>
+<rect x="684" y="216" width="280" height="158" rx="12" fill="#131f33" stroke="#3c4a63" stroke-width="1.4" opacity="1.0"/>
+<text x="698" y="240" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.5" fill="#ffd48a" font-weight="700" text-anchor="start" opacity="1.0">Tailscale（内网优先）</text>
+<text x="698" y="266" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="16" fill="#ffe4b0" font-weight="600" text-anchor="start" opacity="1.0">100.64.0.1:8210</text>
+<circle cx="701.2" cy="285.8" r="2.1" fill="#a68046"/>
+<text x="712" y="290" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">tailscale serve → 127.0.0.1:8210</text>
+<circle cx="701.2" cy="306.3" r="2.1" fill="#a68046"/>
+<text x="712" y="310.5" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">点对点 WireGuard · 只走自己的 tailnet</text>
+<circle cx="701.2" cy="326.8" r="2.1" fill="#a68046"/>
+<text x="712" y="331.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">/api/health 每 60s 自检 links.tailnet</text>
+<rect x="684" y="388" width="280" height="220" rx="12" fill="#131f33" stroke="#3c4a63" stroke-width="1.4" opacity="1.0"/>
+<text x="698" y="412" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.5" fill="#ffd48a" font-weight="700" text-anchor="start" opacity="1.0">公网兜底（只读）</text>
+<text x="698" y="438" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="13.2" fill="#ffe4b0" font-weight="600" text-anchor="start" opacity="1.0">203.0.113.10.example.com:8443</text>
+<circle cx="701.2" cy="457.8" r="2.1" fill="#a68046"/>
+<text x="712" y="462" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">VPS Caddy TLS 8443 → SSH 反向隧道</text>
+<circle cx="701.2" cy="478.3" r="2.1" fill="#a68046"/>
+<text x="712" y="482.5" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">→ wb_pubproxy 127.0.0.1:8219</text>
+<circle cx="701.2" cy="498.8" r="2.1" fill="#a68046"/>
+<text x="712" y="503.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">先剔同名头，再加 X-WB-Origin: public</text>
+<circle cx="701.2" cy="519.3" r="2.1" fill="#a68046"/>
+<text x="712" y="523.5" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">wb_api 判 public → 只读工具集（19 个）</text>
+<circle cx="701.2" cy="539.8" r="2.1" fill="#a68046"/>
+<text x="712" y="544.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">/api/health 的 links.public 自检</text>
+<rect x="684" y="622" width="280" height="262" rx="12" fill="#131f33" stroke="#3c4a63" stroke-width="1.4" opacity="1.0"/>
+<text x="698" y="646" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.5" fill="#ffd48a" font-weight="700" text-anchor="start" opacity="1.0">安全边界</text>
+<circle cx="701.2" cy="667.8" r="2.1" fill="#a68046"/>
+<text x="712" y="672" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">8210 / 8219 都只绑 127.0.0.1</text>
+<circle cx="701.2" cy="688.3" r="2.1" fill="#a68046"/>
+<text x="712" y="692.5" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">写 / 执行：只允许 tailnet；公网只读</text>
+<circle cx="701.2" cy="708.8" r="2.1" fill="#a68046"/>
+<text x="712" y="713.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">token：X-WB-Token 或 Authorization</text>
+<text x="712" y="730.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">Bearer</text>
+<circle cx="701.2" cy="746.3" r="2.1" fill="#a68046"/>
+<text x="712" y="750.5" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">?token= 仅图片 GET 白名单</text>
+<circle cx="701.2" cy="766.8" r="2.1" fill="#a68046"/>
+<text x="712" y="771.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">限流：读 600/min · 写 120/min</text>
+<circle cx="701.2" cy="787.3" r="2.1" fill="#a68046"/>
+<text x="712" y="791.5" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c4d2e6" font-weight="400" text-anchor="start" opacity="1.0">SSE 全程流式转发，不缓冲</text>
+<line x1="640" y1="520" x2="666" y2="520" stroke="#7e8fff" stroke-width="2.6" opacity="1"/>
+<polygon points="666.0,520.0 655.0,524.6 655.0,515.4" fill="#7e8fff"/>
+<text x="654" y="508" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="10.5" fill="#8f9fd0" font-weight="400" text-anchor="middle" opacity="1.0">fetch</text>
+<text x="654" y="540" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="10.5" fill="#8f9fd0" font-weight="400" text-anchor="middle" opacity="1.0">/api/pc/*</text>
+<line x1="980" y1="520" x2="1006" y2="520" stroke="#6fd8cc" stroke-width="2.6" opacity="1"/>
+<polygon points="1006.0,520.0 995.0,524.6 995.0,515.4" fill="#6fd8cc"/>
+<text x="994" y="506" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="10.5" fill="#79cfc5" font-weight="400" text-anchor="middle" opacity="1.0">HTTP(S)</text>
+<rect x="1008" y="136" width="912" height="764" rx="18" fill="#0e1b2e" stroke="#1f4a52" stroke-width="1.6" opacity="1.0"/>
+<rect x="1008" y="136" width="6" height="764" rx="3" fill="#2fc7b8" stroke="#2fc7b8" stroke-width="0" opacity="1.0"/>
+<text x="1030" y="174" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="22" fill="#7fe6da" font-weight="700" text-anchor="start" opacity="1.0">③ PC 后端 · wb_api.py · 127.0.0.1:8210</text>
+<text x="1904" y="172" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12" fill="#7fa8b0" font-weight="400" text-anchor="end" opacity="1.0">aiohttp · v1.1.0 · protocol agent-1.2</text>
+<text x="1030" y="196" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#6f88a8" font-weight="400" text-anchor="start" opacity="1.0">入口：token 鉴权 · CORS · 限流 · SSE 心跳 · X-WB-Origin 只读判定 · 单进程 asyncio</text>
+<rect x="1024" y="212" width="434" height="188" rx="12" fill="#0b1728" stroke="#253c5c" stroke-width="1.4" opacity="1.0"/>
+<rect x="1024" y="224" width="4" height="18" rx="2" fill="#79b8ff" stroke="#79b8ff" stroke-width="0" opacity="1.0"/>
+<text x="1038" y="238" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#79b8ff" font-weight="700" text-anchor="start" opacity="1.0">对话 &amp; Agent 会话</text>
+<circle cx="1041.2" cy="257.8" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="262" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/sessions* 创建 / 列表 / 最后一条 / 未读 / 读删</text>
+<circle cx="1041.2" cy="277.00000000000006" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="281.20000000000005" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/agent/stream 文本主链路（SSE：delta / tool / stage / done）</text>
+<circle cx="1041.2" cy="296.2000000000001" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="300.4000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/chat/stream 带图直答；/api/chat 非流式</text>
+<circle cx="1041.2" cy="315.40000000000015" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="319.60000000000014" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/agent/job · cancel · pending · approve · unread</text>
+<circle cx="1041.2" cy="334.6000000000002" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="338.8000000000002" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/keepalive；断线续跑；写操作审批</text>
+<rect x="1468" y="212" width="434" height="188" rx="12" fill="#0b1728" stroke="#253c5c" stroke-width="1.4" opacity="1.0"/>
+<rect x="1468" y="224" width="4" height="18" rx="2" fill="#5fe0c8" stroke="#5fe0c8" stroke-width="0" opacity="1.0"/>
+<text x="1482" y="238" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#5fe0c8" font-weight="700" text-anchor="start" opacity="1.0">统一任务队列 · tasks.py</text>
+<circle cx="1485.2" cy="257.8" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="262" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">state/tasks.db（SQLite）· FIFO 单 worker</text>
+<circle cx="1485.2" cy="277.00000000000006" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="281.20000000000005" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">文本（chat/agent）与图像共用一个队列</text>
+<circle cx="1485.2" cy="296.2000000000001" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="300.4000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">失败自动重试 1 次；资源不足回 waiting（最多 10 次）</text>
+<circle cx="1485.2" cy="315.40000000000015" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="319.60000000000014" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">幂等 Idempotency-Key 15 分钟 · 保留 400 条</text>
+<circle cx="1485.2" cy="334.6000000000002" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="338.8000000000002" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/tasks*（列表 / 详情 / 删除 / abort / SSE）</text>
+<circle cx="1485.2" cy="353.80000000000024" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="358.0000000000002" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">direct 直连任务也写进同一账本（source=direct）</text>
+<rect x="1024" y="410" width="434" height="188" rx="12" fill="#0b1728" stroke="#253c5c" stroke-width="1.4" opacity="1.0"/>
+<rect x="1024" y="422" width="4" height="18" rx="2" fill="#ffae7a" stroke="#ffae7a" stroke-width="0" opacity="1.0"/>
+<text x="1038" y="436" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#ffae7a" font-weight="700" text-anchor="start" opacity="1.0">生图链路 · ComfyUI</text>
+<circle cx="1041.2" cy="455.8" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="460" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/image → 入队 → ComfyUI 8192 → /api/job/{id}</text>
+<circle cx="1041.2" cy="475.00000000000006" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="479.20000000000005" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/job/{id}/image（PNG / WebP 缩略图）</text>
+<circle cx="1041.2" cy="494.2000000000001" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="498.4000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/images · /api/golden · /api/favorites · /api/job/{id}/like</text>
+<circle cx="1041.2" cy="513.4000000000001" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="517.6000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/prompt/assist（按收藏写）· /api/image/hold</text>
+<circle cx="1041.2" cy="532.6000000000001" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="536.8000000000002" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">OpenAI 兼容：/v1/models · /v1/images/generations</text>
+<rect x="1468" y="410" width="434" height="188" rx="12" fill="#0b1728" stroke="#253c5c" stroke-width="1.4" opacity="1.0"/>
+<rect x="1468" y="422" width="4" height="18" rx="2" fill="#9fdb72" stroke="#9fdb72" stroke-width="0" opacity="1.0"/>
+<text x="1482" y="436" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#9fdb72" font-weight="700" text-anchor="start" opacity="1.0">同步 &amp; 资源 · resmon.py</text>
+<circle cx="1485.2" cy="455.8" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="460" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/brief?ver= → 新闻 / GitHub / 持仓 / QIS（未变 notModified）</text>
+<circle cx="1485.2" cy="475.00000000000006" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="479.20000000000005" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/resource/live → 显存 / 内存 / 队列 / 模式</text>
+<circle cx="1485.2" cy="494.2000000000001" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="498.4000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/tasks?ver= · /api/agent/unread?ver= 增量</text>
+<circle cx="1485.2" cy="513.4000000000001" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="517.6000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/metrics* · /api/events（SSE 观测）· /api/witness</text>
+<circle cx="1485.2" cy="532.6000000000001" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="536.8000000000002" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/health · /api/status · /api/caps</text>
+<rect x="1024" y="608" width="434" height="188" rx="12" fill="#0b1728" stroke="#253c5c" stroke-width="1.4" opacity="1.0"/>
+<rect x="1024" y="620" width="4" height="18" rx="2" fill="#b99bff" stroke="#b99bff" stroke-width="0" opacity="1.0"/>
+<text x="1038" y="634" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#b99bff" font-weight="700" text-anchor="start" opacity="1.0">上传 / 出件</text>
+<circle cx="1041.2" cy="653.8" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="658" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/upload/init → chunk(PUT, 1 MB) → complete（sha256）</text>
+<circle cx="1041.2" cy="673.0" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="677.2" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/upload/status · list；单文件 ≤ 30 MB</text>
+<circle cx="1041.2" cy="692.2" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="696.4000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/outbox?since= · /api/outbox/file · /api/outbox/file/{id}</text>
+<circle cx="1041.2" cy="711.4000000000001" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="715.6000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">phone_outbox.py：≤30 MB/个；图片 ≤10 MB 可预览</text>
+<circle cx="1041.2" cy="730.6000000000001" r="2.1" fill="#4f6f95"/>
+<text x="1052" y="734.8000000000002" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">保留 14 天 / 200 条；send_to_phone 默认通道（旧飞书保留）</text>
+<rect x="1468" y="608" width="434" height="188" rx="12" fill="#0b1728" stroke="#253c5c" stroke-width="1.4" opacity="1.0"/>
+<rect x="1468" y="620" width="4" height="18" rx="2" fill="#ff8fa3" stroke="#ff8fa3" stroke-width="0" opacity="1.0"/>
+<text x="1482" y="634" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#ff8fa3" font-weight="700" text-anchor="start" opacity="1.0">模式 / 模型 / 安全</text>
+<circle cx="1485.2" cy="653.8" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="658" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/mode GET/POST：text ⇄ image（8 GB 显存互斥）</text>
+<circle cx="1485.2" cy="673.0" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="677.2" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">/api/models · /api/models/switch（清单 / 切换 / 回滚）</text>
+<circle cx="1485.2" cy="692.2" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="696.4000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">token（X-WB-Token / Bearer）· CORS · 限流 · /api/auth/rotate</text>
+<circle cx="1485.2" cy="711.4000000000001" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="715.6000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">公网 readonly；写操作审批；错误通用化 + ref</text>
+<circle cx="1485.2" cy="730.6000000000001" r="2.1" fill="#4f6f95"/>
+<text x="1496" y="734.8000000000002" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">8210 只绑回环；公网只经 8443 隧道</text>
+<rect x="1024" y="804" width="880" height="84" rx="10" fill="#0b2230" stroke="#1f5c63" stroke-width="1.4" opacity="1.0"/>
+<text x="1038" y="826" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" fill="#7fe6da" font-weight="700" text-anchor="start" opacity="1.0">当前快照（2026-12-20 21:45 实测）</text>
+<text x="1038" y="847" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#b9d3d6" font-weight="400" text-anchor="start" opacity="1.0">mode=text · Strata up（Qwen4-35B-A3B UD-IQ4_XS · n_ctx 131072 · vision）· ComfyUI down</text>
+<text x="1038" y="867" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.6" fill="#b9d3d6" font-weight="400" text-anchor="start" opacity="1.0">tasks 322（302 done / 12 failed / 8 cancelled）· GPU 7535 / 8188 MB · tailnet ✓ public ✓</text>
+<line x1="1082" y1="900" x2="800" y2="923" stroke="#79b8ff" stroke-width="2.4" opacity="1"/>
+<polygon points="800.0,923.0 810.6,917.5 811.3,926.7" fill="#79b8ff"/>
+<polygon points="1082.0,900.0 1071.4,905.5 1070.7,896.3" fill="#79b8ff"/>
+<text x="942" y="916" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.5" fill="#8fb9ff" font-weight="500" text-anchor="middle" opacity="1.0">调用 pi_engine / tools</text>
+<rect x="40" y="925" width="790" height="675" rx="18" fill="#0e1b2e" stroke="#26436f" stroke-width="1.6" opacity="1.0"/>
+<rect x="40" y="925" width="6" height="675" rx="3" fill="#4f9dff" stroke="#4f9dff" stroke-width="0" opacity="1.0"/>
+<text x="62" y="963" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="22" fill="#8fc2ff" font-weight="700" text-anchor="start" opacity="1.0">④ Agent 与工具 · Pi + MCP</text>
+<text x="62" y="987" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#6f88a8" font-weight="400" text-anchor="start" opacity="1.0">wb_api 调 pi_engine.run_pi_stream()：每请求起一个 Pi 进程，事件翻译成手机 SSE</text>
+<rect x="56" y="1003" width="758" height="126" rx="12" fill="#0b1728" stroke="#253c5c" stroke-width="1.4" opacity="1.0"/>
+<text x="70" y="1027" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#8fc2ff" font-weight="700" text-anchor="start" opacity="1.0">pi_engine.py · Pi（earendil-works/pi）</text>
+<circle cx="73.2" cy="1046.8" r="2.1" fill="#4f6f95"/>
+<text x="84" y="1051" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">node pi CLI --mode json -p --no-builtin-tools · 每请求 1 进程 · 会话 wb-&lt;sid&gt;</text>
+<circle cx="73.2" cy="1067.0" r="2.1" fill="#4f6f95"/>
+<text x="84" y="1071.2" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">provider qwen4-local · model qwen4 · thinking low/high · 超时 1800s / 空闲 900s</text>
+<circle cx="73.2" cy="1087.2" r="2.1" fill="#4f6f95"/>
+<text x="84" y="1091.4" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">回滚：agent.py（custom 手写循环，engine=custom）</text>
+<rect x="56" y="1141" width="758" height="164" rx="12" fill="#0b1728" stroke="#253c5c" stroke-width="1.4" opacity="1.0"/>
+<text x="70" y="1165" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#8fc2ff" font-weight="700" text-anchor="start" opacity="1.0">MCP 常驻 HTTP 侧车（2026-12-20 起；省掉每轮 stdio 冷启 15–19 s）</text>
+<circle cx="73.2" cy="1184.8" r="2.1" fill="#4f6f95"/>
+<text x="84" y="1189" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">18210 wb-tools 全量 · 18211 wb-tools 只读（WB_TOOLS_READONLY=1）· 18212 wb-coding 沙箱</text>
+<circle cx="73.2" cy="1205.0" r="2.1" fill="#4f6f95"/>
+<text x="84" y="1209.2" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">wb_mcp_server.py → tools.py（28 工具）｜ wb_coding_mcp.py → <SANDBOX>（workspace 可写可执行）</text>
+<circle cx="73.2" cy="1225.2" r="2.1" fill="#4f6f95"/>
+<text x="84" y="1229.4" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">只读公网白名单 19 个：search_* / read_* / fetch_* / truth_check / picture_check / …</text>
+<circle cx="73.2" cy="1245.4" r="2.1" fill="#4f6f95"/>
+<text x="84" y="1249.6000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">Pi mcp.json 只暴露 direct；内置 bash/edit/write 被 --no-builtin-tools 关掉</text>
+<rect x="56" y="1317" width="758" height="268" rx="12" fill="#0b1728" stroke="#253c5c" stroke-width="1.4" opacity="1.0"/>
+<text x="70" y="1341" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#8fc2ff" font-weight="700" text-anchor="start" opacity="1.0">tools.py · 28 个工具（当前实测）</text>
+<circle cx="73.2" cy="1362.8" r="2.1" fill="#4f6f95"/>
+<text x="84" y="1367" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">只读 / 查询（14）：search_notes · web_search · fetch_url · read_file · list_dir · search_prompts · read_holdings ·</text>
+<text x="84" y="1384.0" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">fetch_news · search_timeline · read_rules · truth_check · picture_check · search_memory · get_runtime_info</text>
+<circle cx="73.2" cy="1400.2" r="2.1" fill="#4f6f95"/>
+<text x="84" y="1404.4" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">写 / 审批（6）：write_holdings · apply_patch · list_pending · show_patch · commit_patch · discard_patch</text>
+<circle cx="73.2" cy="1420.6000000000001" r="2.1" fill="#4f6f95"/>
+<text x="84" y="1424.8000000000002" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">沙箱（6）：sandbox_status · run_sandboxed · read_output · edit_file · github_pull · search_files</text>
+<circle cx="73.2" cy="1441.0000000000002" r="2.1" fill="#4f6f95"/>
+<text x="84" y="1445.2000000000003" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">手机 / 简报（2）：send_to_phone · brief_refresh</text>
+<circle cx="73.2" cy="1461.4000000000003" r="2.1" fill="#4f6f95"/>
+<text x="84" y="1465.6000000000004" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">闸门：写操作 approval_id 一次性 · 证据门（弱相关 abstain）· truth_check 接地 · 公网 readonly · 路径沙箱（禁区 /</text>
+<text x="84" y="1482.6000000000004" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c6d5e9" font-weight="400" text-anchor="start" opacity="1.0">敏感文件名）</text>
+<rect x="850" y="925" width="520" height="675" rx="18" fill="#0e1b2e" stroke="#5a4330" stroke-width="1.6" opacity="1.0"/>
+<rect x="850" y="925" width="6" height="675" rx="3" fill="#ff9e5e" stroke="#ff9e5e" stroke-width="0" opacity="1.0"/>
+<text x="872" y="963" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="22" fill="#ffb777" font-weight="700" text-anchor="start" opacity="1.0">⑤ 模型与算力</text>
+<text x="872" y="987" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#6f88a8" font-weight="400" text-anchor="start" opacity="1.0">8 GB 显存：文本 / 图像互斥，靠 /api/mode 切换</text>
+<rect x="866" y="1005" width="488" height="168" rx="12" fill="#0b1728" stroke="#4a3a2c" stroke-width="1.4" opacity="1.0"/>
+<text x="880" y="1029" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#ffb777" font-weight="700" text-anchor="start" opacity="1.0">文本 · Strata 127.0.0.1:18102（当前运行）</text>
+<circle cx="883.2" cy="1050.8" r="2.1" fill="#8a6a4a"/>
+<text x="894" y="1055" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#d9c9b8" font-weight="400" text-anchor="start" opacity="1.0">Qwen4-35B-A3B · UD-IQ4_XS（trunk40）· 128K ctx</text>
+<circle cx="883.2" cy="1071.0" r="2.1" fill="#8a6a4a"/>
+<text x="894" y="1075.2" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#d9c9b8" font-weight="400" text-anchor="start" opacity="1.0">MTP · int8 KV · vision · 60–80 tok/s</text>
+<circle cx="883.2" cy="1091.2" r="2.1" fill="#8a6a4a"/>
+<text x="894" y="1095.4" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#d9c9b8" font-weight="400" text-anchor="start" opacity="1.0">启动：start_llm_gpu_strata.cmd（mode=text）</text>
+<circle cx="883.2" cy="1111.4" r="2.1" fill="#8a6a4a"/>
+<text x="894" y="1115.6000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#d9c9b8" font-weight="400" text-anchor="start" opacity="1.0">旧 llama.cpp 启动脚本保留作手动回滚</text>
+<rect x="866" y="1185" width="488" height="144" rx="12" fill="#0b1728" stroke="#4a3a2c" stroke-width="1.4" opacity="1.0"/>
+<text x="880" y="1209" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#ffb777" font-weight="700" text-anchor="start" opacity="1.0">图像 · ComfyUI 127.0.0.1:8192（按需）</text>
+<circle cx="883.2" cy="1230.8" r="2.1" fill="#8a6a4a"/>
+<text x="894" y="1235" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#d9c9b8" font-weight="400" text-anchor="start" opacity="1.0">MOSS-Image SFT int8 split + MossM4lfoid@0.6 LoRA</text>
+<circle cx="883.2" cy="1251.0" r="2.1" fill="#8a6a4a"/>
+<text x="894" y="1255.2" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#d9c9b8" font-weight="400" text-anchor="start" opacity="1.0">workflows/moss_txt2img.json；仅 image 模式加载</text>
+<circle cx="883.2" cy="1271.2" r="2.1" fill="#8a6a4a"/>
+<text x="894" y="1275.4" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#d9c9b8" font-weight="400" text-anchor="start" opacity="1.0">当前：未运行（mode=text）</text>
+<rect x="866" y="1341" width="488" height="244" rx="12" fill="#0b1728" stroke="#4a3a2c" stroke-width="1.4" opacity="1.0"/>
+<text x="880" y="1365" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#ffb777" font-weight="700" text-anchor="start" opacity="1.0">GPU 8 GB · 文本 / 图像互斥</text>
+<circle cx="883.2" cy="1386.8" r="2.1" fill="#8a6a4a"/>
+<text x="894" y="1391" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#d9c9b8" font-weight="400" text-anchor="start" opacity="1.0">文本常驻；切 image：停 Strata → 起 / 复用 ComfyUI</text>
+<circle cx="883.2" cy="1407.0" r="2.1" fill="#8a6a4a"/>
+<text x="894" y="1411.2" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#d9c9b8" font-weight="400" text-anchor="start" opacity="1.0">切回 text：ComfyUI /free 卸模型 → 起 Strata</text>
+<circle cx="883.2" cy="1427.2" r="2.1" fill="#8a6a4a"/>
+<text x="894" y="1431.4" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#d9c9b8" font-weight="400" text-anchor="start" opacity="1.0">闸门：显存 / 内存 / 端口 / 队列；资源不足回 waiting</text>
+<circle cx="883.2" cy="1447.4" r="2.1" fill="#8a6a4a"/>
+<text x="894" y="1451.6000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#d9c9b8" font-weight="400" text-anchor="start" opacity="1.0">模型切换：/api/models/switch（缺文件 409；失败回滚）</text>
+<circle cx="883.2" cy="1467.6000000000001" r="2.1" fill="#8a6a4a"/>
+<text x="894" y="1471.8000000000002" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#d9c9b8" font-weight="400" text-anchor="start" opacity="1.0">实测：VRAM 7535 / 8188 MB · RAM free 1.6 GB</text>
+<line x1="830" y1="1260" x2="848" y2="1260" stroke="#ffb777" stroke-width="2.2" opacity="1"/>
+<polygon points="848.0,1260.0 837.0,1264.6 837.0,1255.4" fill="#ffb777"/>
+<polygon points="830.0,1260.0 841.0,1255.4 841.0,1264.6" fill="#ffb777"/>
+<rect x="1390" y="925" width="530" height="675" rx="18" fill="#0e1b2e" stroke="#31533c" stroke-width="1.6" opacity="1.0"/>
+<rect x="1390" y="925" width="6" height="675" rx="3" fill="#7ed36b" stroke="#7ed36b" stroke-width="0" opacity="1.0"/>
+<text x="1412" y="963" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="22" fill="#a5e08e" font-weight="700" text-anchor="start" opacity="1.0">⑥ 数据与外部</text>
+<text x="1412" y="987" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.2" fill="#6f88a8" font-weight="400" text-anchor="start" opacity="1.0">state/ 为运行时数据根；知识 / 投资 / 外部数据由工具读取</text>
+<rect x="1406" y="1005" width="498" height="188" rx="12" fill="#0b1728" stroke="#2f4a38" stroke-width="1.4" opacity="1.0"/>
+<text x="1420" y="1029" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#a5e08e" font-weight="700" text-anchor="start" opacity="1.0">state/（运行时数据）</text>
+<circle cx="1423.2" cy="1050.8" r="2.1" fill="#5c7d57"/>
+<text x="1434" y="1055" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c7d9c3" font-weight="400" text-anchor="start" opacity="1.0">sessions/ · agent_jobs/ · handoff/ · approvals/ · pending_writes.json</text>
+<circle cx="1423.2" cy="1071.0" r="2.1" fill="#5c7d57"/>
+<text x="1434" y="1075.2" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c7d9c3" font-weight="400" text-anchor="start" opacity="1.0">tasks.db（任务账本）· metrics.db（资源 / 性能）· rag/（向量索引）</text>
+<circle cx="1423.2" cy="1091.2" r="2.1" fill="#5c7d57"/>
+<text x="1434" y="1095.4" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c7d9c3" font-weight="400" text-anchor="start" opacity="1.0">uploads/ · phone_outbox/ · images/ · thumbs/ · manifest/</text>
+<circle cx="1423.2" cy="1111.4" r="2.1" fill="#5c7d57"/>
+<text x="1434" y="1115.6000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c7d9c3" font-weight="400" text-anchor="start" opacity="1.0">logs/：wb_api.log · tunnel.log · strata_text.log · mcp_http_*.log</text>
+<rect x="1406" y="1205" width="498" height="180" rx="12" fill="#0b1728" stroke="#2f4a38" stroke-width="1.4" opacity="1.0"/>
+<text x="1420" y="1229" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#a5e08e" font-weight="700" text-anchor="start" opacity="1.0">知识 / 投资 / 外部</text>
+<circle cx="1423.2" cy="1250.8" r="2.1" fill="#5c7d57"/>
+<text x="1434" y="1255" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c7d9c3" font-weight="400" text-anchor="start" opacity="1.0">笔记 RAG：search_notes · search_timeline · search_memory</text>
+<circle cx="1423.2" cy="1271.0" r="2.1" fill="#5c7d57"/>
+<text x="1434" y="1275.2" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c7d9c3" font-weight="400" text-anchor="start" opacity="1.0">持仓 / 规则：read_holdings · read_rules · write_holdings（审批）</text>
+<circle cx="1423.2" cy="1291.2" r="2.1" fill="#5c7d57"/>
+<text x="1434" y="1295.4" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c7d9c3" font-weight="400" text-anchor="start" opacity="1.0">简报：resmon.brief_payload → 新闻 / GitHub / 持仓 / QIS</text>
+<circle cx="1423.2" cy="1311.4" r="2.1" fill="#5c7d57"/>
+<text x="1434" y="1315.6000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c7d9c3" font-weight="400" text-anchor="start" opacity="1.0">外部：web_search · fetch_url · fetch_news · github_pull</text>
+<rect x="1406" y="1397" width="498" height="188" rx="12" fill="#0b1728" stroke="#2f4a38" stroke-width="1.4" opacity="1.0"/>
+<text x="1420" y="1421" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="14.2" fill="#a5e08e" font-weight="700" text-anchor="start" opacity="1.0"><SANDBOX></text>
+<circle cx="1423.2" cy="1442.8" r="2.1" fill="#5c7d57"/>
+<text x="1434" y="1447" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c7d9c3" font-weight="400" text-anchor="start" opacity="1.0">workspace（可写 / 可执行）· pi-agent-dir / -ro（会话、mcp.json）</text>
+<circle cx="1423.2" cy="1463.0" r="2.1" fill="#5c7d57"/>
+<text x="1434" y="1467.2" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c7d9c3" font-weight="400" text-anchor="start" opacity="1.0">.jobs / .snapshots / .logs / .approvals / .staging</text>
+<circle cx="1423.2" cy="1483.2" r="2.1" fill="#5c7d57"/>
+<text x="1434" y="1487.4" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c7d9c3" font-weight="400" text-anchor="start" opacity="1.0">公网 readonly：pi-agent-dir-ro 只挂 wb-tools 只读</text>
+<circle cx="1423.2" cy="1503.4" r="2.1" fill="#5c7d57"/>
+<text x="1434" y="1507.6000000000001" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#c7d9c3" font-weight="400" text-anchor="start" opacity="1.0">沙箱白名单：D:\ E:\ ~/Documents ~/Downloads ~/Desktop</text>
+<line x1="44" y1="1620" x2="1916" y2="1620" stroke="#22385a" stroke-width="1" opacity="1"/>
+<text x="44" y="1646" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#8097b4" font-weight="400" text-anchor="start" opacity="1.0">图例：实线箭头 = 请求 / 调用；双向箭头 = 调用与返回；公网路径为只读（X-WB-Origin: public）</text>
+<text x="44" y="1668" font-family="'Microsoft YaHei', 'Noto Sans SC', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.8" fill="#8097b4" font-weight="400" text-anchor="start" opacity="1.0">证据来源：wb_api.py · tasks.py · resmon.py · pi_engine.py · wb_mcp_server.py · tools.py · config.json · wb_files13 APK · /api/health · /api/status · /api/models（2026-12-20 21:45 实测）</text>
+</svg>

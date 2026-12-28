@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  DeepSeek 私人版 · 鲸鱼标志 / App Icon
+
+  画布：512 × 512，四周 8px 安全留白，圆角 120px。
+  主色：深海蓝 #07152F / 品牌蓝 #4D6BFE / 鲸鱼亮蓝 #C5DBFF → #8AB2FF。
+  用途：App 图标、启动页、头像、品牌角标；在深色背景上保持高对比度。
+  字标变体（不在本文件中绘制）：
+    横版 lockup 建议使用 24px 左留白 + 40px 图标 + 12px 间距；
+    "DeepSeek" 使用 #F4F8FF、700 字重、-0.01em 字距；
+    下方 "深度求索" 使用 #9FB3D9、500 字重、0.08em 字距。
+    浅色背景时文字改为 #0B1B33，鲸鱼图标仍使用本深蓝图标，不反色。
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="logo-title logo-desc">
+  <title id="logo-title">DeepSeek 私人版鲸鱼标志</title>
+  <desc id="logo-desc">深海蓝圆角方形背景上，一只亮蓝色鲸鱼浮出水面，周围有细小的星光与水波。</desc>
+
+  <defs>
+    <linearGradient id="icon-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#122A5C"/>
+      <stop offset=".52" stop-color="#07152F"/>
+      <stop offset="1" stop-color="#030B1B"/>
+    </linearGradient>
+    <radialGradient id="icon-halo" cx=".5" cy=".42" r=".56">
+      <stop offset="0" stop-color="#4D6BFE" stop-opacity=".42"/>
+      <stop offset=".55" stop-color="#2A4EA8" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#07152F" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="whale-body" x1=".18" y1=".08" x2=".82" y2=".96">
+      <stop offset="0" stop-color="#F6FAFF"/>
+      <stop offset=".46" stop-color="#CFE1FF"/>
+      <stop offset="1" stop-color="#8AB2FF"/>
+    </linearGradient>
+    <linearGradient id="whale-tail" x1=".12" y1=".1" x2=".9" y2=".92">
+      <stop offset="0" stop-color="#C8DCFF"/>
+      <stop offset="1" stop-color="#6488F4"/>
+    </linearGradient>
+    <linearGradient id="wave-fade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7AA2FF" stop-opacity="0"/>
+      <stop offset=".2" stop-color="#8FB5FF" stop-opacity=".8"/>
+      <stop offset=".8" stop-color="#8FB5FF" stop-opacity=".8"/>
+      <stop offset="1" stop-color="#7AA2FF" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="icon-clip">
+      <rect x="8" y="8" width="496" height="496" rx="120"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#icon-clip)">
+    <!-- 深蓝底 + 柔和品牌辉光 -->
+    <rect x="8" y="8" width="496" height="496" rx="120" fill="url(#icon-bg)"/>
+    <ellipse cx="256" cy="238" rx="230" ry="210" fill="url(#icon-halo)"/>
+
+    <!-- 极细的坐标网格，增加深度的科技感 -->
+    <g stroke="#B8D0FF" stroke-opacity=".045" stroke-width="1">
+      <path d="M8 168h496M8 256h496M8 344h496"/>
+      <path d="M168 8v496M256 8v496M344 8v496"/>
+    </g>
+
+    <!-- 鲸鱼尾鳍（置于身体之后，形成重叠层次） -->
+    <path
+      d="M326 286c24-40 66-68 118-70 5 0 9 3 8 8-5 38-23 72-50 98 26 20 42 48 47 86 1 5-4 9-9 8-45-6-82-30-109-64-12-15-16-34-13-52 2-6 4-11 8-14Z"
+      fill="url(#whale-tail)"/>
+
+    <!-- 鲸鱼身体：面向左侧，微微上扬 -->
+    <path
+      d="M88 306c0-62 51-102 121-104 65-2 116 27 143 77 11 21 13 44 3 64-27 40-82 61-145 61-76 0-122-39-122-98Z"
+      fill="url(#whale-body)"/>
+
+    <!-- 背鳍 -->
+    <path
+      d="M252 214c14-22 41-34 72-29 6 1 8 8 4 12-19 19-40 32-65 40-9 3-16-13-11-23Z"
+      fill="#B8D3FF"/>
+
+    <!-- 腹部的高光弧线 -->
+    <path
+      d="M114 332c41 39 120 56 205 20 9-4 17 5 12 14-30 47-85 71-143 69-57-2-91-36-88-89 1-10 9-18 14-14Z"
+      fill="#FFFFFF"
+      fill-opacity=".14"/>
+
+    <!-- 眼睛与微笑 -->
+    <circle cx="171" cy="292" r="11" fill="#07152F"/>
+    <circle cx="167" cy="288" r="3.2" fill="#FFFFFF" fill-opacity=".9"/>
+    <path d="M148 327c15 13 38 14 56 3" fill="none" stroke="#12316A" stroke-opacity=".56" stroke-width="6" stroke-linecap="round"/>
+
+    <!-- 尾鳍纹理 -->
+    <path d="M357 295c29-12 55-31 74-56M366 344c27 3 51 12 72 27" fill="none" stroke="#2E55B8" stroke-opacity=".28" stroke-width="5" stroke-linecap="round"/>
+
+    <!-- 水面波纹 -->
+    <path d="M118 432c30-15 62-15 92 0 30 15 62 15 92 0 26-13 53-14 78-2" fill="none" stroke="url(#wave-fade)" stroke-width="7" stroke-linecap="round"/>
+    <path d="M158 456c23-10 47-10 70 0 23 10 47 10 70 0" fill="none" stroke="#7AA2FF" stroke-opacity=".26" stroke-width="5" stroke-linecap="round"/>
+
+    <!-- 星光点缀 -->
+    <g fill="#DCEBFF">
+      <path d="M382 154c2 13 7 18 20 20-13 2-18 7-20 20-2-13-7-18-20-20 13-2 18-7 20-20Z" opacity=".9"/>
+      <path d="M424 206c1.4 9 5 12.6 14 14-9 1.4-12.6 5-14 14-1.4-9-5-12.6-14-14 9-1.4 12.6-5 14-14Z" opacity=".56"/>
+      <circle cx="129" cy="230" r="3.2" opacity=".5"/>
+      <circle cx="105" cy="260" r="2" opacity=".35"/>
+    </g>
+
+    <!-- 内描边，让图标在深色背景上保持轮廓 -->
+    <rect x="8.5" y="8.5" width="495" height="495" rx="119.5" fill="none" stroke="#D7E6FF" stroke-opacity=".12"/>
+  </g>
+</svg>

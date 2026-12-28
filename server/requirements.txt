@@ -1,0 +1,15 @@
+aiohttp>=3.9
+anyio>=4
+certifi
+faster-whisper
+jieba
+mcp
+numpy
+onnxruntime
+Pillow
+PyYAML
+starlette
+tokenizers
+uvicorn
+zhconv
+pytest

@@ -1,0 +1,168 @@
+# pi 动态上下文拼接 · v1.0 运行时配置（2026-12-21）
+# 所有阈值/权重都可改；context_config.load() 按文件 mtime 自动重载。
+# 文档定位：docs/context_architecture_v1.md
+# 注意：下面数值是「初始参考」，以复测/线上指标为准，不是架构常量。
+
+enabled: true
+schema_version: "1.0"
+model_window: 131072
+output_reserve: 16384
+
+# ---- 阈值：统一 ContextManager 管，不再有 48k 硬线 ----
+thresholds:
+  soft_fold: 65536        # 开始折叠旧工具结果（记录/提示；pi 内部由压缩兜底）
+  soft_compress: 81920    # 提示旧结果已多；L3 注水收紧
+  hard_compress: 94208    # 硬压缩/结构化轮换（压在 pi compaction 111k 之下）
+  pi_fallback: 111000     # pi 自带 compaction 兜底线（由 settings.json reserveTokens/keepRecentTokens 决定）
+# 兼容开关：0/空 = 关闭轮换；WB_PI_ROTATE_TOKENS 仍可覆盖 hard_compress（旧运维习惯）
+rotation_enabled: true
+
+# ---- L1-L4 账本预算（token，估算口径见 context_manager.estimate_tokens）----
+budgets:
+  l1_static: 2000
+  l2_tools: 2000
+  l3_injected: 8000
+  l4_working_memory: 40000
+  # 2026-12-21 启用：软/硬阈值不是只打日志 —— 按 stage 收紧 L3 注水硬预算
+  # （ContextManager.effective_l3_cap；实际已用 token 记在 ledger.l3_budget_effective）
+  l3_stage_factors:
+    none: 1.0            # 8000
+    soft_fold: 0.75      # 6000：开始收紧召回注水
+    soft_compress: 0.5   # 4000：进一步收紧；到 hard_compress 则结构化轮换
+    hard_compress: 0.5
+    pi_fallback: 0.5
+
+# ---- 四区常驻硬上限（token）----
+region_caps:
+  self_awareness: 2000
+  user_profile_current: 2500
+  workspace_active: 2500
+  knowledge_index: 1500
+
+# ---- 轮内工具结果护栏（MCP 侧执行）----
+in_round_guard:
+  enabled: true
+  single_tool_result_limit: 6000      # 单次工具返回 token 上限
+  turn_tool_delta_limit: 24000        # 单轮（一个用户请求）全部工具返回 token 上限
+  externalize_over_limit: true        # 超限：原文写工作区文件，只回摘要+路径+关键行
+  summary_chars: 700                  # 外置后回给模型的摘要上限（字符）
+  preview_chars: 240
+  overflow_dir: state/context/overflow
+  run_dir: state/context/runs
+  keep_days: 2                        # 外置文件/运行账本保留天数
+
+# ---- 工具动态路由 ----
+tools:
+  enabled: true
+  routing_mode: active                # active | shadow | off（off=旧行为：全量 schema）
+  catalog_region: self_awareness
+  max_selected_tools: 6
+  cache_toolset_profile: true
+  fallback_to_full_catalog: true
+  # 常驻基础工具（名字用 pi 的 mcp__<server>__<tool>；tool_search 是 pi 内建扩展）
+  # 说明：同名的 read_file 只由 wb-coding 暴露（wb-tools 的 read_file 在 mcp.json 里 hidden）
+  basic_tools:
+    - mcp__wb_tools__search_notes
+    - mcp__wb_tools__search_memory
+    - mcp__wb_tools__get_runtime_info
+    - mcp__wb_tools__truth_check
+    - mcp__wb_tools__picture_check
+    - mcp__wb_coding__read_file
+  readonly_basic_tools:
+    - mcp__wb_tools__search_notes
+    - mcp__wb_tools__search_memory
+    - mcp__wb_tools__get_runtime_info
+    - mcp__wb_tools__truth_check
+    - mcp__wb_tools__picture_check
+    - mcp__wb_tools__read_file
+  # 2026-12-23: 加 tf_context —— patch_mcp_config 会把这里列的名字对本轮每个 server 设 direct，
+  # 因此 tf-dca 插件的 tf_context 直接进 L2 schema（不靠 tool_search 兜底）。其它 server 无此名 → 无效键，无害。
+  basic_tools_server_side: ["search_notes", "search_memory", "get_runtime_info", "truth_check", "picture_check", "read_file", "tf_context"]
+  tool_search_name: tool_search
+
+# ---- 打分（0-1 归一化；score = Σ w*factor - conflict_penalty）----
+scoring:
+  weights:
+    source: 0.30
+    time: 0.20
+    relevance: 0.25
+    truth: 0.15
+    user_priority: 0.10
+    usage: 0.05
+    conflict_penalty: 0.20
+  buckets:
+    full_inject: 0.80
+    summary_pointer: 0.55
+    pointer_only: 0.35
+  source_weights:
+    self_awareness: 1.0
+    user_profile: 0.9
+    workspace: 0.8
+    knowledge: 0.6
+    chat: 0.3
+  truth_factors:
+    T: 1.0
+    U_UNCOVERED: 0.8
+    U_NOREF: 0.6
+    S: 0.5
+    U_STALE: 0.4
+    U_UNPARSED: 0.9
+    U_TIMEOUT: 0.7
+    F: 0.15
+    X: 0.5
+  half_life_days:
+    self_awareness: 365
+    user_profile: 30
+    workspace: 14
+    knowledge: 180
+    chat: 3
+  default_user_priority: 0.3
+  default_usage: 0.5
+
+# ---- 真值门控（先 shadow，再 active）----
+truth_gate:
+  # 2026-12-21 22:56：shadow 期间实测 43 个候选全部 U_UNCOVERED、summary_pointer 67 / pointer_only 2、
+  # parse fail 0 / timeout 0 → 按方案「先 shadow，再硬门控」切 active（真实分桶生效）。
+  # 回退：改回 shadow 或 WB_CTX_GATE_MODE=shadow（改后下一次请求即生效，不用重启）。
+  mode: active                 # shadow（只记录不阻断）| active（按分桶/真值态决定接入形式）
+  timeout_ms: 3000
+  cache_ttl_s: 60
+  parse_failure_fallback: original_with_flag
+  states: [T, F, X, S, U_NOREF, U_UNPARSED, U_UNCOVERED, U_STALE, U_TIMEOUT]
+
+# ---- 四区与召回 ----
+regions:
+  enabled: [self_awareness, user_profile, workspace, knowledge]
+  recall_top_k: 4
+  recall_min_score: 2.0
+  recall_max_chars: 220
+  recall_timeout_ms: 1500
+  history_max_turns: 12
+  workspace_lessons_top_n: 5
+  workspace_facts_top_n: 3      # 2026-12-22: workspace 读侧接 facts.jsonl（只注入未过期 fact，经 facts_ttl）
+  recall_cache_ttl_s: 30
+  candidate_stale_days: 365
+  user_profile_include_holdings: true
+  user_profile_holdings_mode: pointer   # 2026-12-23 pointer|full：pointer=常驻只留一行指针，金额按需 read_holdings（full=旧行为：快照明细+前三大+⚠常驻）
+  user_profile_include_rules: true
+  user_profile_include_profile: true   # 2026-12-21 真实验收：用户画像区接 memcore profile（稳定偏好/近期项目）
+  public_excludes_private: true      # 公网/readonly 会话不注入持仓、私有 handoff
+
+# ---- 压缩/handoff ----
+compression:
+  structured_handoff: true
+  summary_max_chars: 4000        # 2026-12-23: 3500→4000（原值按槽位算，渲染 md 会多 ~400 字 → 贴近上限必卡 WAITING_REVIEW）
+                                 #   同日手改 handoff_store.make_doc 改成按渲染长度淘汰（B 根因修复），本值留 4000 作余量
+  summary_rewrite_merge: true
+  rotation_fallback: true
+  rotation_line: 94208
+  truncation: structure_aware       # structure_aware | chars（legacy）
+  include_legacy_rule_handoff: false
+
+# ---- 观测 ----
+observability:
+  dir: state/context
+  metrics_jsonl: state/context/metrics.jsonl
+  gate_jsonl: state/context/gate_shadow.jsonl
+  snapshot_json: state/context/snapshot.json
+  keep_events: 5000

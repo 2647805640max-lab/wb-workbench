@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "wb_pcapi/schema/tool_catalog_item.json",
+  "title": "pi 动态上下文 · 自我认知区工具目录条目 v1.0",
+  "description": "常驻只放轻量目录（名字/一句话能力/标签/权限/风险/设备/版本/可用状态/schema 指针）；完整 description+JSON Schema 选中后才进 L2。",
+  "type": "object",
+  "required": ["tool_id", "name", "pi_name", "server", "capability", "tags", "risk_level", "available", "schema_ref"],
+  "additionalProperties": true,
+  "properties": {
+    "tool_id": {"type": "string", "pattern": "^tool_[A-Za-z0-9_.:\\-]+$"},
+    "name": {"type": "string", "description": "MCP 原始工具名"},
+    "pi_name": {"type": "string", "pattern": "^(mcp__[A-Za-z0-9_]+__[A-Za-z0-9_]+|tool_search)$"},
+    "server": {"enum": ["wb-tools", "wb-coding", "pi-builtin"]},
+    "capability": {"type": "string", "description": "一句话能力"},
+    "tags": {"type": "array", "items": {"type": "string"}},
+    "permissions": {"type": "array", "items": {"type": "string"}},
+    "risk_level": {"enum": ["low", "medium", "high"]},
+    "needs_confirm": {"type": "boolean"},
+    "devices": {"type": "array", "items": {"type": "string"}},
+    "version": {"type": "string"},
+    "available": {"type": "boolean"},
+    "available_readonly": {"type": "boolean"},
+    "schema_ref": {"type": "string", "description": "schema 指针：schema/tool_catalog/<name>.json 或 <<tools.TOOLS[name]>>"},
+    "schema_tokens": {"type": "integer", "minimum": 0},
+    "description_tokens": {"type": "integer", "minimum": 0},
+    "freeze": {"type": "boolean", "description": "无副作用、只读；true 时同轮可重复调用"},
+    "observed_at": {"type": "string"}
+  }
+}

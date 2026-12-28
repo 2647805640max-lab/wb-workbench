@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "wb_pcapi/schema/memory_item.json",
+  "title": "pi 动态上下文 · 记忆条目 v1.0",
+  "description": "四大长期记忆区（knowledge/workspace/user_profile/self_awareness）的条目；chat 区不常驻。",
+  "type": "object",
+  "required": ["id", "region", "type", "title", "observed_at", "version", "truth_status", "source"],
+  "additionalProperties": true,
+  "properties": {
+    "id": {"type": "string", "pattern": "^mem_[A-Za-z0-9_.:\\-]+$"},
+    "region": {"enum": ["knowledge", "workspace", "user_profile", "self_awareness", "chat"]},
+    "type": {
+      "enum": ["book", "experience", "project_state", "failure_lesson", "holding",
+               "device", "tool_catalog", "handoff", "chunk", "memory", "constraint", "other"]
+    },
+    "title": {"type": "string"},
+    "summary": {"type": "string"},
+    "content": {"type": "string"},
+    "pointer": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "file": {"type": "string"},
+        "line": {"type": ["integer", "null"], "minimum": 1},
+        "entry_id": {"type": "string"},
+        "schema_ref": {"type": "string"},
+        "start_line": {"type": ["integer", "null"], "minimum": 1},
+        "end_line": {"type": ["integer", "null"], "minimum": 1}
+      }
+    },
+    "tags": {"type": "array", "items": {"type": "string"}},
+    "entities": {"type": "array", "items": {"type": "string"}},
+    "source": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": true,
+      "properties": {
+        "kind": {"enum": ["user", "file", "tool", "system", "inference"]},
+        "uri": {"type": "string"},
+        "hash": {"type": "string"},
+        "source_hash": {"type": "string"}
+      }
+    },
+    "observed_at": {"type": "string", "description": "ISO-8601 观察时间"},
+    "ingested_at": {"type": "string"},
+    "valid_from": {"type": ["string", "null"]},
+    "valid_to": {"type": ["string", "null"]},
+    "version": {"type": "integer", "minimum": 1},
+    "sensitivity": {"enum": ["public", "private", "secret"], "default": "private"},
+    "permissions": {"type": "array", "items": {"type": "string"}},
+    "truth_status": {
+      "enum": ["T", "F", "X", "S", "U_NOREF", "U_UNPARSED", "U_UNCOVERED", "U_STALE", "U_TIMEOUT"],
+      "description": "多态真值核验结果；叙事类经验默认 U_UNCOVERED（弱命题化，不强制二值）"
+    },
+    "truth_reason": {"type": "string"},
+    "score": {"type": "number", "minimum": 0, "maximum": 1},
+    "score_explain": {"type": "object", "additionalProperties": true},
+    "pinned": {"type": "boolean", "default": false},
+    "ttl": {"type": ["number", "null"], "description": "TTL 秒；null=不自动过期"},
+    "hash": {"type": "string", "description": "source_hash 的兼容别名"}
+  }
+}

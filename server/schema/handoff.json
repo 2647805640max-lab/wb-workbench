@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "wb_pcapi/schema/handoff.json",
+  "title": "pi 动态上下文 · 结构化 handoff 槽位账本 v1.0",
+  "description": "替代 _rule_handoff 的 text[:limit] 字符切片。按槽位/结构边界截断；同一区间只保留一种摘要形态。",
+  "type": "object",
+  "required": ["schema_version", "sid", "round", "updated_at", "slots"],
+  "additionalProperties": true,
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "sid": {"type": "string"},
+    "round": {"type": "integer", "minimum": 0},
+    "updated_at": {"type": "string"},
+    "created_at": {"type": "string"},
+    "source": {"type": "string", "default": "rule-handoff-v1"},
+    "source_hash": {"type": "string"},
+    "version": {"type": "integer", "minimum": 1},
+    "state": {"enum": ["active", "superseded", "superseded-by-compaction"], "default": "active"},
+    "prev_round": {"type": ["integer", "null"]},
+    "context_tokens_at_rotation": {"type": "integer", "minimum": 0},
+    "slots": {
+      "type": "object",
+      "required": ["hard_constraints", "goal_acceptance", "done_artifacts",
+                   "open_issues", "key_numbers", "tool_conclusions", "user_requests"],
+      "additionalProperties": true,
+      "properties": {
+        "hard_constraints": {
+          "type": "array", "description": "不可丢的约束（用户铁律/禁用操作/口令类排除）",
+          "items": {"$ref": "#/$defs/entry"}
+        },
+        "goal_acceptance": {
+          "type": "array", "description": "当前目标 + 验收标准",
+          "items": {"$ref": "#/$defs/entry"}
+        },
+        "done_artifacts": {
+          "type": "array", "description": "已完成事项 + 产物路径",
+          "items": {"$ref": "#/$defs/entry"}
+        },
+        "open_issues": {
+          "type": "array", "description": "未决问题/错误栈",
+          "items": {"$ref": "#/$defs/entry"}
+        },
+        "key_numbers": {
+          "type": "array", "description": "关键数字/关键结论（不得被字符截断吃掉）",
+          "items": {"$ref": "#/$defs/entry"}
+        },
+        "tool_conclusions": {
+          "type": "array", "description": "最近工具结论：一行一条 + 指针",
+          "items": {"$ref": "#/$defs/entry"}
+        },
+        "user_requests": {
+          "type": "array", "description": "最近用户原话（已过滤 口令/别记 类）",
+          "items": {"$ref": "#/$defs/entry"}
+        }
+      }
+    },
+    "size": {"type": "object", "additionalProperties": true},
+    "legacy_text": {"type": ["string", "null"], "description": "旧版字符切片摘要（只读兼容）"},
+    "truncated": {"type": "boolean", "default": false}
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": ["text"],
+      "additionalProperties": true,
+      "properties": {
+        "text": {"type": "string"},
+        "ts": {"type": ["number", "string", "null"]},
+        "pointer": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "file": {"type": "string"}, "line": {"type": ["integer", "null"]},
+            "entry_id": {"type": "string"}, "schema_ref": {"type": "string"}
+          }
+        },
+        "tools": {"type": "array", "items": {"type": "string"}},
+        "pinned": {"type": "boolean"},
+        "source_hash": {"type": "string"}
+      }
+    }
+  }
+}
