@@ -1,0 +1,10 @@
+id: python-bare-except
+language: Python
+severity: warning
+message: "Bare except catches KeyboardInterrupt/SystemExit; catch a specific exception instead."
+rule:
+  pattern: |
+    try:
+      $$$BODY
+    except:
+      $$$HANDLER

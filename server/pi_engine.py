@@ -111,7 +111,7 @@ PI_AGENT_DIR_RO = os.environ.get("WB_PI_AGENT_DIR_RO", r"<SANDBOX>/pi-agent-dir-
 # 系统提示词：Pi 默认是「编码助手」，对私人助理场景不合适，换掉。
 # 内容刻意精简 —— 实测精简后同一任务从 505s 降到 352s。
 SYSTEM_PROMPT = ("""你是用户的私人助理，运行在他自己的电脑上。工具分两组：wb-tools（个人数据）/ wb-coding（沙箱），目录见上下文自我认知区（公网只读模式下不挂 wb-coding：read_file/list_dir/search_files/fetch_url 用 wb-tools 同名工具，没有写/执行工具）。
-工具边界：wb-coding 只有 workspace 内可写可执行；docs/notes/dev/scripts/_audit 等其它可写根只暂存，须用户「批准 <id>」后 commit_patch；其余位置只读。单次工具输出超过 12000 字会被截断并给 offset/hint，照 hint 续读。用户说「发给我/传手机/发到工作台」必须真的调 send_to_phone，别只在正文里写文件路径。沙箱命令跑在受限令牌里：tasklist 已接到 Get-Process（可列全机进程，验证用 `tasklist //FI "IMAGENAME eq msedge.exe"`）；弹浏览器/开 GUI 用 `cmd //c start "" <地址或程序>` 即可（实测可用）；「用户名或密码不正确」是旧 tasklist 的错报，不是权限被拒；taskkill 同理已接到 Stop-Process（//PID 或 //IM 都能用）。
+工具边界：wb-coding 只有 workspace 内可写可执行；docs/notes/dev/scripts/_audit 等其它可写根只暂存，须用户「批准 <id>」后 commit_patch；其余位置只读。工具输出有预算：单条返回按各工具预算裁剪（看返回里的 truncated/hint）；超过轮内护栏（单条 6000 tokens / 单轮 24000 tokens）会外置成文件、只回 summary+saved_path，按 hint 用 read_file(saved_path, offset=…, limit=…) 精读关键行，别整篇重读。search_memory 默认每条只回摘要（hits 里 value_chars/truncated 标明原文长度）：看到 truncated=true 且结论要靠原文时，用 search_memory(full=true, top_k=1) 再读一次全文，不许拿残缺片段下「结论被截断/没结案」的判断。用户说「发给我/传手机/发到工作台」必须真的调 send_to_phone，别只在正文里写文件路径。沙箱命令跑在受限令牌里：tasklist 已接到 Get-Process（可列全机进程，验证用 `tasklist //FI "IMAGENAME eq msedge.exe"`）；弹浏览器/开 GUI 用 `cmd //c start "" <地址或程序>` 即可（实测可用）；「用户名或密码不正确」是旧 tasklist 的错报，不是权限被拒；taskkill 同理已接到 Stop-Process（//PID 或 //IM 都能用）。
 铁律：
 0. 只能用**原生工具调用**（tool call）动手。绝对不许在正文里写 "<tool_call>"、"read_file(...)"、"tool_calls_1:" 这种伪代码 —— 那样系统不会执行，等于什么都没做。工具真名带前缀，例如 mcp__wb_coding__read_file、mcp__wb_tools__read_holdings。
 1. 需要本地文件内容用 read_file；大文件先用 search_files/pattern 定位行号，再用 offset/limit 精读，不要顺序整篇读。
@@ -120,7 +120,9 @@ SYSTEM_PROMPT = ("""你是用户的私人助理，运行在他自己的电脑上
 4. 工具返回什么就说什么。查不到就直说查不到，绝不编造数字、日期或结论。
 5. write_holdings 同样默认只暂存，必须用户明确同意后才 confirm。
 6. 回答用中文，简洁直接；引用资料时说明来自哪个文件或 URL。
+7. 状态类结论必须带当前证据（代码行 / state/tasks.db 查询 / 日志时间）；docs/ 里的旧架构快照只作历史背景，先在当前代码/DB/日志核对再下结论；没查到的别声称查过。
 
+8. 路径速查（2026-12-28 实测；不确定先用 search_files/list_dir 查真实目录，别按习惯猜）：工作台生产代码 <WB_ROOT>；金标准提示词 state/golden_prompts.json 在该代码目录下（不是 pi-sandbox/workspace/state）；ComfyUI 输出在 E:/ComfyUI_QW21/ComfyUI_windows_portable/ComfyUI/output 与 <WB_ROOT>/state/images（不是 E:/ComfyUI/output）；生产工作流模板在 <WB_ROOT>/workflows/；<SANDBOX>/workspace/moss-image-8gb-ref.json 是实验流，非生产模板。
 动态上下文（每次任务现场做）：①把用户的话拆成 1–4 条**可判真假**的命题；拆不出就先问一句。②一条命题一次检索：规则/持仓/决策 → search_notes(library=invest)、read_rules、read_holdings；旧问答 → library=qa；读书/哲学笔记 → library=kb。每条最多 2 轮，两轮都 weak 就记「无依据」，不许拿别的凑。③真值不许自己判：调 truth_check，它说 T/S/U/冲突就照抄，只能引用不能改判；有 anchor 但无对应断言 = U（只能当参考，不得当数字依据，不得说「按规则」）；问「有没有 X / 是什么类型 / 有没有关系」调 picture_check（原子式 EXISTS/TYPE/SLOT/LINK/DOMAIN）。④组装：只用 T/S 作答；数字紧跟来源和时间（如 15%，rules.json，2026-11-09）；有冲突或全 U 时第一句说明「没有可核验依据」。禁止：把笔记当事实、拿旧记忆拼今天的数字、用「根据文档」「按规则」代替具体来源。
 """)
 
@@ -295,7 +297,21 @@ def _build_argv(session_id, thinking=None, readonly=False, pi_sid=None,
     elif not _lvl:
         _lvl = PI_THINKING
     _lvl = str(_lvl)
-    argv = PI_CMD + [
+    # 2026-12-28：无损诊断增强 —— 仅在 node + cli.js 启动方式下给 node 加
+    # `--report-on-fatalerror`（正常路径无行为变化；V8 致命错误/OOM 时由 node 自己写一份
+    # 诊断报告到 state/context/node_reports/，含 JS/native 栈与堆统计）。可用 WB_PI_NODE_DIAG=0 关。
+    _node_diag = []
+    try:
+        if (len(PI_CMD) >= 2 and os.environ.get("WB_PI_NODE_DIAG", "1") != "0"
+                and os.path.basename(str(PI_CMD[0])).lower().startswith("node")
+                and str(PI_CMD[1]).lower().endswith(".js")):
+            _rdir = Path(ROOT) / "state" / "context" / "node_reports"
+            _rdir.mkdir(parents=True, exist_ok=True)
+            _node_diag = ["--report-on-fatalerror", "--report-directory=" + str(_rdir)]
+    except Exception:
+        _node_diag = []
+    argv = ([PI_CMD[0]] + _node_diag + list(PI_CMD[1:])) if _node_diag else list(PI_CMD)
+    argv += [
         "--mode", "json",
         "--provider", PI_PROVIDER, "--model", PI_MODEL,
         "--thinking", _lvl,
@@ -567,6 +583,41 @@ async def _run_pi_stream_once(history, max_rounds=None, temperature=None,
     hard_deadline = t_start + PI_HARD_CAP
     last_progress = t_start
     abort_code = ""          # 中止时已给出的错误码（E_PI_IDLE / E_PI_HARD_CAP）
+    # 2026-12-28：崩溃取证 —— 每 5s 采一次 pi 子进程树 RSS（含孙进程）。现有 pi_crashes.jsonl
+    # 里 3 条真实 0xC0000409 只有 rc/轮数，没有内存曲线，无法区分「V8 堆 OOM」还是
+    # 「Node/undici 原生 abort」。下次再崩能从 rss_peak_mb / since_last_output_s 直接判定。
+    _mem = {"peak_mb": 0.0, "last_mb": 0.0, "samples": 0, "peak_at_s": 0.0}
+    _mem_task = None
+    try:
+        import psutil as _ps
+        _mp = _ps.Process(proc.pid)
+
+        async def _sample_mem():
+            while True:
+                try:
+                    if not _mp.is_running():
+                        break
+                    rss = _mp.memory_info().rss
+                    try:
+                        for _c in _mp.children(recursive=True):
+                            try:
+                                rss += _c.memory_info().rss
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+                    mb = round(rss / 1048576.0, 1)
+                    _mem["last_mb"] = mb
+                    _mem["samples"] += 1
+                    if mb > _mem["peak_mb"]:
+                        _mem["peak_mb"] = mb
+                        _mem["peak_at_s"] = round(time.time() - t_start, 1)
+                except Exception:
+                    pass
+                await asyncio.sleep(5.0)
+        _mem_task = asyncio.create_task(_sample_mem())
+    except Exception:
+        _mem_task = None
 
     def _timeout_err(code, now):
         idle_ago = int(now - last_progress)
@@ -737,6 +788,8 @@ async def _run_pi_stream_once(history, max_rounds=None, temperature=None,
         except Exception:
             pass
         stderr_task.cancel()
+        if _mem_task is not None:
+            _mem_task.cancel()
         _cleanup_run_agent_dir(_run_agent_dir)
 
     rc = proc.returncode
@@ -763,7 +816,16 @@ async def _run_pi_stream_once(history, max_rounds=None, temperature=None,
                 "prompt_chars": len(prompt or ""), "handoff_chars": len(handoff or ""),
                 "history_msgs": len(history or []),
                 "stderr_tail": err_text[-6:],
+                # 2026-12-28 新增取证字段（旧记录没有，读的时候按 .get 处理）
+                "rss_peak_mb": _mem.get("peak_mb"), "rss_last_mb": _mem.get("last_mb"),
+                "rss_samples": _mem.get("samples"), "rss_peak_at_s": _mem.get("peak_at_s"),
+                "since_last_output_s": round(time.time() - last_progress, 1),
             }
+            try:
+                import psutil as _ps2
+                _crash_ev["sys_avail_mb"] = int(_ps2.virtual_memory().available / 1048576)
+            except Exception:
+                pass
             _cpath.parent.mkdir(parents=True, exist_ok=True)
             with open(_cpath, "a", encoding="utf-8") as _f:
                 _f.write(json.dumps(_crash_ev, ensure_ascii=False) + "\n")

@@ -1,0 +1,90 @@
+/* vc89 电脑状态 Sheet：类全部 .mon- 前缀；只用 pcshell.css 变量；无 !important/全局选择器；复用 .sheet/.scrim 布局。 */
+#monScrim { z-index: 45; }
+#monSheet { z-index: 50; }
+/* 入口：任务页资源条（pc-tasks.js 只加 role/tabindex/aria-label/aria-haspopup） */
+#taskRes { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+#taskRes:active { opacity: .76; }
+body.mon-open { overflow: hidden; }
+.mon-ico { width: 15px; height: 15px; flex: none; vertical-align: -2px; }
+.mon-pill {
+flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px;
+border-radius: 999px; border: 1px solid var(--border); background: var(--surface-soft); color: var(--text-secondary);
+font-size: 11.5px; font-weight: 600; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.mon-pill::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.mon-pill--ok, .mon-pill--warn, .mon-pill--err { border-color: transparent; }
+.mon-pill--ok { color: var(--success); background: var(--success-soft); }
+.mon-pill--warn { color: var(--warning); background: var(--warning-soft); }
+.mon-pill--err { color: var(--danger); background: var(--danger-soft); }
+.mon-pill--unknown { color: var(--text-muted); }
+.mon-ver { flex: none; color: var(--text-muted); font-size: 11px; }
+.mon-sheet .mon-x { width: 44px; height: 44px; min-width: 44px; }
+.mon-body { gap: 10px; padding-top: 10px; padding-bottom: 12px; }
+.mon-meta { color: var(--text-muted); font-size: 11.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+/* vc90 链路时序行：往返 / 源站 / CF 缓存。不加 display，保持 [hidden] 生效。 */
+.mon-net { color: var(--text-secondary); font-size: 11.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.mon-banner { padding: 8px 10px; border-radius: 10px; font-size: 12px; line-height: 1.5; }
+.mon-banner--warn { color: var(--warning); background: var(--warning-soft); }
+.mon-banner--err { color: var(--danger); background: var(--danger-soft); font-weight: 600; }
+.mon-muted { color: var(--text-muted); font-size: 12px; }
+.mon-degraded {
+display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 10px;
+color: var(--warning); background: var(--warning-soft); font-size: 12px;
+}
+.mon-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mon-box, .mon-card {
+min-width: 0; padding: 10px 12px; border-radius: 14px;
+border: 1px solid var(--border); background: var(--surface-soft);
+}
+.mon-k { margin-bottom: 3px; color: var(--text-muted); font-size: 11px; }
+.mon-v { color: var(--text-strong); font-size: 14px; font-weight: 600; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mon-v--name { font-family: var(--font-mono); font-size: 12.5px; }
+.mon-sub { color: var(--text-muted); font-size: 11.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.mon-right { margin-left: auto; text-align: right; font-weight: 500; white-space: nowrap; }
+.mon-card__h {
+display: flex; align-items: center; gap: 6px; margin-bottom: 6px;
+color: var(--text-secondary); font-size: 12px; font-weight: 600;
+}
+.mon-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.mon-main { color: var(--text-strong); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mon-bar { display: block; height: 7px; margin: 7px 0 6px; border-radius: 999px; background: var(--surface-hover); overflow: hidden; }
+.mon-bar > i { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width .3s var(--ease-out); }
+.mon-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.mon-chip {
+display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px;
+background: var(--surface-soft); color: var(--text-secondary); font-size: 11.5px; font-weight: 600; white-space: nowrap;
+}
+.mon-chip::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.mon-chip--ok { color: var(--success); background: var(--success-soft); }
+.mon-chip--warn { color: var(--warning); background: var(--warning-soft); }
+.mon-chip--err { color: var(--danger); background: var(--danger-soft); }
+.mon-chip--neutral { color: var(--text-muted); background: var(--surface-soft); }
+.mon-spark { display: block; width: 100%; height: 44px; margin: 3px 0 2px; }
+.mon-spark__axis { stroke: var(--border); stroke-width: 1; }
+.mon-spark__line { fill: none; stroke: var(--cyan); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.mon-warnline { margin-top: 4px; color: var(--warning); font-size: 11.5px; }
+.mon-skelgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.mon-skel {
+display: block; height: 64px; border-radius: 14px;
+background: linear-gradient(90deg, var(--surface-soft), var(--surface-hover), var(--surface-soft));
+background-size: 200% 100%; animation: mon-shimmer 1.2s linear infinite;
+}
+@keyframes mon-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.mon-foot {
+flex: none; display: flex; flex-direction: column; gap: 6px;
+padding: 8px 20px 10px; border-top: 1px solid var(--border); background: var(--drawer-bg);
+}
+.mon-foot__note { color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.mon-foot__btns { display: flex; gap: 8px; }
+.mon-btn {
+flex: 1 1 0; min-width: 0; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+padding: 0 10px; border-radius: 12px; border: 1px solid var(--border-strong); background: transparent;
+color: var(--text); font-size: 12.5px; font-weight: 600; text-decoration: none; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.mon-btn:active { background: var(--surface-hover); }
+.mon-btn--link { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+@media (prefers-reduced-motion: reduce) {
+.mon-skel { animation: none; }
+.mon-bar > i { transition: none; }
+.mon-sheet { animation: none; }
+}

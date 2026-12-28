@@ -13,6 +13,10 @@
 <link rel="stylesheet" href="pc-brief.css">
 <link rel="stylesheet" href="pc-files.css">
 <link rel="stylesheet" href="pc-polish.css">
+<link rel="stylesheet" href="pc-monitor.css">
+<link rel="stylesheet" href="pc-nav.css">
+<link rel="stylesheet" href="pc-computer.css">
+<link rel="stylesheet" href="pc-share.css">
 <script>
   /* 首帧前恢复主题，避免闪烁（与旧壳共用同一个 key） */
   (function () { try { var t = localStorage.getItem('wb_theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) { /* 忽略 */ } }());
@@ -33,7 +37,7 @@
 </style>
 </head>
 <body>
-<a class="skip-link" href="#main">跳到对话</a>
+<a class="skip-link" href="#main">跳到主要内容</a>
 
 <!-- 内联 SVG 图标库：无外部依赖 -->
 <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
@@ -58,27 +62,43 @@
   <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M5 7l5 5-5 5M13 17h6"/></symbol>
   <symbol id="i-brief" viewBox="0 0 24 24"><path d="M5 5h14v14H5zM8 9h8M8 12h8M8 15h5"/></symbol>
   <symbol id="i-tasks" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></symbol>
+  <!-- Lucide 图标子集（lucide-static v1.96.0，ISC；部分源自 Feather，MIT）：cpu/gauge/thermometer/activity/wifi/server/external-link。按需抄入内联 sprite，无外部网络请求。 -->
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+  <symbol id="i-thermometer" viewBox="0 0 24 24"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><path d="M6 6h.01M6 18h.01"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <!-- Lucide 子集（ISC）：folder / monitor / share-2 / link / trash-2，内联无外链 -->
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></symbol>
 </svg>
 
 <div class="app" id="app">
   <div class="ambient" aria-hidden="true"><span class="ambient__glow"></span></div>
 
-  <!-- ========== 顶栏：历史会话入口 + 绿点/模型状态 + 新对话 + 设置 ========== -->
+  <!-- ========== 顶栏（vc91）：会话/页面标题 + 连接状态 + 新对话（仅对话）+ 设置 ========== -->
   <header class="top" id="top">
     <div class="top__lead">
-      <button class="sesspick" id="sessMenuBtn" type="button" aria-label="打开历史会话" title="历史会话">
-        <span class="sesspick__title" id="sessNowTitle">历史会话</span>
-        <span class="sesspick__chev" aria-hidden="true">▾</span>
-      </button>
-      <button class="conn conn--checking" id="connPill" type="button" aria-live="polite" aria-label="电脑连接状态">
+      <div class="top__row">
+        <button class="sesspick" id="sessMenuBtn" type="button" aria-label="打开历史会话" title="历史会话">
+          <span class="sesspick__title" id="sessNowTitle">历史会话</span>
+          <span class="sesspick__chev" aria-hidden="true">▾</span>
+        </button>
+        <h1 class="top__title" id="topTitle" hidden>对话</h1>
+      </div>
+      <button class="conn conn--checking" id="connPill" type="button" aria-label="电脑连接状态">
         <span class="conn__dot" aria-hidden="true"></span>
         <span class="conn__body">
-          <span class="conn__sub" id="connSub">正在与电脑握手…</span>
+          <span class="conn__sub" id="connSub" role="status" aria-live="polite">正在与电脑握手…</span>
         </span>
       </button>
     </div>
     <div class="top__actions">
-      <span class="top__clock" id="topClock" aria-label="当前时间"></span>
       <button class="iconbtn" id="newChatBtn" type="button" aria-label="新对话" title="新对话">
         <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
       </button>
@@ -87,28 +107,6 @@
       </button>
     </div>
   </header>
-
-  <!-- ========== 模式切换 ========== -->
-  <div class="subtop">
-    <div class="seg" id="modeSeg" role="tablist" aria-label="模式">
-      <button class="seg__btn is-on" type="button" data-view="chat" role="tab" aria-selected="true">
-        <svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg><span>对话</span>
-      </button>
-      <button class="seg__btn" type="button" data-view="image" role="tab" aria-selected="false">
-        <svg class="icon" aria-hidden="true"><use href="#i-image"></use></svg><span>生图</span>
-      </button>
-      <button class="seg__btn" type="button" data-view="tasks" role="tab" aria-selected="false">
-        <svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg><span>任务</span>
-      </button>
-      <button class="seg__btn" type="button" data-view="brief" role="tab" aria-selected="false">
-        <svg class="icon" aria-hidden="true"><use href="#i-brief"></use></svg><span>简报</span>
-      </button>
-      <button class="seg__btn seg__btn--files" type="button" data-view="files" role="tab" aria-selected="false">
-        <svg class="icon" aria-hidden="true"><use href="#i-clip"></use></svg><span>文件</span><span class="seg__dot" id="filesDot" hidden></span>
-      </button>
-    </div>
-    <span class="subtop__meta" id="engineMeta"></span>
-  </div>
 
   <main class="main" id="main">
     <!-- ========== 对话 ========== -->
@@ -127,14 +125,34 @@
       <div id="tasksRoot"></div>
     </section>
 
-    <!-- ========== 简报（pc-brief.js）：每日新闻详读 + GitHub 每日热榜 ========== -->
-    <section class="view view--brief" id="briefView" aria-label="简报" hidden>
-      <div id="briefRoot"></div>
+    <!-- ========== 资料（vc91 合并：简报 + 文件 + 分享） ========== -->
+    <section class="view view--data" id="dataView" aria-label="资料" hidden>
+      <div class="data-tabs">
+        <div class="seg data-seg" id="dataSeg" role="tablist" aria-label="资料视图">
+          <button class="seg__btn is-on" type="button" role="tab" id="dataTabBrief" data-subview="brief" aria-selected="true" aria-controls="briefView" tabindex="0">简报</button>
+          <button class="seg__btn" type="button" role="tab" id="dataTabFiles" data-subview="files" aria-selected="false" aria-controls="filesView" tabindex="-1">文件<span class="seg__dot" id="filesDot" hidden></span></button>
+          <button class="seg__btn" type="button" role="tab" id="dataTabShare" data-subview="share" aria-selected="false" aria-controls="shareView" tabindex="-1">分享</button>
+        </div>
+      </div>
+      <div class="data-panels" id="dataPanels">
+        <!-- 简报（pc-brief.js）：每日新闻详读 + GitHub 每日热榜 -->
+        <section class="data-panel" id="briefView" role="tabpanel" aria-labelledby="dataTabBrief" aria-label="简报">
+          <div id="briefRoot"></div>
+        </section>
+        <!-- 文件（pc-files.js）：电脑发来的图片/文件 -->
+        <section class="data-panel" id="filesView" role="tabpanel" aria-labelledby="dataTabFiles" aria-label="文件" hidden>
+          <div id="filesRoot"></div>
+        </section>
+        <!-- 分享（pc-share.js）：分享记录 / 创建结果 / 复制链接 / 吊销 -->
+        <section class="data-panel" id="shareView" role="tabpanel" aria-labelledby="dataTabShare" aria-label="分享" hidden>
+          <div id="shareRoot"></div>
+        </section>
+      </div>
     </section>
 
-    <!-- ========== 文件（pc-files.js）：电脑发来的图片/文件 ========== -->
-    <section class="view view--files" id="filesView" aria-label="文件" hidden>
-      <div id="filesRoot"></div>
+    <!-- ========== 电脑（pc-computer.js）：实时状态 / 链路 / 主备入口 / VPS 探针 / 断机快照 ========== -->
+    <section class="view view--computer" id="computerView" aria-label="电脑" hidden>
+      <div class="comp-page" id="computerRoot"></div>
     </section>
     <!-- ========== 本机生图（嵌入 local-t2i 的本机页面 127.0.0.1:8082） ========== -->
     <section class="view view--localimg" id="localimgView" aria-label="本机生图" hidden>
@@ -169,6 +187,38 @@
     <input type="file" id="fileInput" hidden accept="image/*,text/*,.txt,.md,.markdown,.json,.csv,.log,.yaml,.yml,.xml,.html,.htm,.pdf,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx">
   </footer>
 
+  <!-- ========== 断线横幅（电脑离线时显示；快照在 VPS，不依赖电脑） ========== -->
+  <div class="offlinebar" id="offlineBar" role="status" hidden>
+    <span class="offlinebar__dot" aria-hidden="true"></span>
+    <span class="offlinebar__txt">电脑离线</span>
+    <button class="offlinebar__btn" id="offlineBarStatus" type="button">电脑状态</button>
+    <a class="offlinebar__btn offlinebar__btn--snap" id="offlineBarSnap" href="https://snap.example.com/38926ea39ccfe41bb848/" target="_blank" rel="noopener noreferrer">断机快照 ↗</a>
+  </div>
+
+  <!-- ========== 底部 5 栏导航（图标 + 常显标签 + 激活指示器；Material 3 Navigation Bar 式） ========== -->
+  <nav class="bvnav" id="bvNav" aria-label="主导航">
+    <button class="bvnav__item is-on" type="button" data-view="chat" aria-current="page">
+      <span class="bvnav__ind"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg></span>
+      <span class="bvnav__lbl">对话</span>
+    </button>
+    <button class="bvnav__item" type="button" data-view="image">
+      <span class="bvnav__ind"><svg class="icon" aria-hidden="true"><use href="#i-image"></use></svg></span>
+      <span class="bvnav__lbl">生图</span>
+    </button>
+    <button class="bvnav__item" type="button" data-view="tasks">
+      <span class="bvnav__ind"><svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg><span class="bvnav__badge" id="navTasksBadge" hidden></span></span>
+      <span class="bvnav__lbl">任务</span>
+    </button>
+    <button class="bvnav__item" type="button" data-view="data">
+      <span class="bvnav__ind"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg><span class="bvnav__dot" id="navDataDot" hidden></span></span>
+      <span class="bvnav__lbl">资料</span>
+    </button>
+    <button class="bvnav__item" type="button" data-view="computer">
+      <span class="bvnav__ind"><svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg></span>
+      <span class="bvnav__lbl">电脑</span>
+    </button>
+  </nav>
+
   <!-- ========== 遮罩 / 设置面板 ========== -->
   <div class="scrim" id="scrim" hidden></div>
   <section class="sheet" id="settingsSheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden></section>
@@ -196,5 +246,8 @@
 <script src="pc-tasks.js"></script>
 <script src="pc-brief.js"></script>
 <script src="pc-files.js"></script>
+<script src="pc-monitor.js"></script>
+<script src="pc-computer.js"></script>
+<script src="pc-share.js"></script>
 </body>
 </html>

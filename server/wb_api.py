@@ -43,6 +43,8 @@ import mdplain
 import phone_outbox
 import estop
 import device_auth
+import wb_share
+import wb_status_page
 from aiohttp import web
 
 for _s in ("stdout", "stderr"):
@@ -385,6 +387,16 @@ def _req_key(request):
 # 正常情况下从外面来不了这个头；就算伪造，也只是把自己的权限降级成只读。
 PUBLIC_HEADER = "X-WB-Origin"
 
+# 2026-12-28：公网只读写闸门。公网（经 8219/CF 或 VPS 备用入口）且未带已配对
+# 手机设备签名的请求（wb_public=True）只能读；非 GET/HEAD/OPTIONS 一律拒写。
+# 例外：纯只读对话入口（agent 收到 _public 后只挂只读工具集）与设备首次配对。
+# 本机请求（无 public 头）与已配对手机签名请求不受影响。
+_PUBLIC_READONLY_POSTS = frozenset({
+    "/api/chat", "/api/chat/stream", "/api/text/plain",
+    "/api/agent/stream", "/api/agent/submit", "/api/prompt/assist",
+    "/api/device/pair",
+})
+
 
 def _header_token_ok(request):
     """请求头里是否带了当前（或宽限期内）的 X-WB-Token / Authorization: Bearer。"""
@@ -424,6 +436,21 @@ def is_public_request(request):
     return True
 
 
+# 2026-12-28 站点功能：公网只读页面/能力 URL，仅 GET/HEAD 免 token。
+#   /status、/status.json —— 状态页（wb_status_page.py，数据只读、无隐私）
+#   /f/...                —— 文件分享站（wb_share.py，随机 id 即凭据，无 listing）
+# 只放行读；写闸门（_PUBLIC_READONLY_POSTS）与此无关，POST /status 等仍按原规则拒。
+_PUBLIC_GET_EXACT = ("/status", "/status.json")
+_PUBLIC_GET_PREFIXES = ("/f/",)
+
+
+def _public_get_allowed(request):
+    if request.method not in ("GET", "HEAD"):
+        return False
+    p = request.path or ""
+    return p in _PUBLIC_GET_EXACT or p.startswith(_PUBLIC_GET_PREFIXES)
+
+
 @web.middleware
 async def guard(request, handler):
     if request.method == "OPTIONS":
@@ -437,11 +464,19 @@ async def guard(request, handler):
         request["wb_device_auth"] = _dev
     # 已配对手机的每请求 HMAC 证明可独立通过认证（带静态 token 的旧客户端仍兼容）；
     # 未带有效设备证明的公网请求保持原 public 降级。
-    if _dev is None and not auth_ok(request):
+    if _dev is None and not auth_ok(request) and not _public_get_allowed(request):
         return web.json_response({"ok": False, "error": "E_AUTH",
                                   "message": "缺少或错误的 X-WB-Token"},
                                   status=401)
     request["wb_public"] = is_public_request(request)
+    # 2026-12-28：公网只读写闸门（详见 _PUBLIC_READONLY_POSTS）。拒绝记日志，方便
+    # 排查手机端是否有未签名的写请求被误伤。
+    if (request["wb_public"] and request.method not in ("GET", "HEAD", "OPTIONS")
+            and request.path not in _PUBLIC_READONLY_POSTS):
+        log("公网拒写（未签名）：%s %s" % (request.method, request.path))
+        return web.json_response({"ok": False, "error": "E_READONLY",
+                                  "message": "公网写入需要已配对手机的设备签名（owner）"},
+                                 status=403)
     # ★ 2026-12-08：频率约束（鉴权之后按令牌分桶，避免一个坏循环拖死机器）
     if not rl_off() and request.path not in _RL_EXEMPT:
         is_write = request.method not in ("GET", "HEAD")
@@ -797,7 +832,7 @@ def build_workflow(job):
     w["9"]["inputs"]["cfg"] = job["cfg"]
     w["9"]["inputs"]["sampler_name"] = d.get("sampler_name", "euler")
     w["9"]["inputs"]["scheduler"] = d.get("scheduler", "sgm_uniform")
-    w["11"]["inputs"]["filename_prefix"] = "wbapi"
+    w["11"]["inputs"]["filename_prefix"] = "wb"
     return w
 
 
@@ -2152,7 +2187,11 @@ async def _backup_loop():
 
 
 def _probe_health(url, timeout):
-    """打一次 /api/health?lite=1。绕开本机代理环境变量（实测 curl 会走代理 → 误判成不通）。"""
+    """打一次 /api/health?lite=1。绕开本机代理环境变量（实测 curl 会走代理 → 误判成不通）。
+
+    2026-12-28：带一个自定义 UA —— 走 Cloudflare 时，Browser Integrity Check 会把
+    默认的 Python-urllib UA 挡成 403（error 1010），自检会误报 public=false。
+    """
     try:
         import ssl as _ssl
         ctx = _ssl.create_default_context()
@@ -2161,7 +2200,8 @@ def _probe_health(url, timeout):
         opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
             urllib.request.HTTPSHandler(context=ctx))
-        with opener.open(url, timeout=timeout) as r:
+        req = urllib.request.Request(url, headers={"User-Agent": "wb-api-selfcheck/1.1"})
+        with opener.open(req, timeout=timeout) as r:
             return r.status == 200
     except Exception:
         return False
@@ -3886,8 +3926,15 @@ async def _prep_rotation(sid, params, utext="", public=False):
             # （顶层 state 仍用旧枚举，recovery 子对象追加；不切新段、不调 Pi）。
             _review_reasons = []
             if rot_metrics["inflated"]:
-                _review_reasons.append("handoff %d 字 > summary_max_chars %d" % (
-                    rot_metrics["summary_chars"], rot_metrics["summary_max_chars"]))
+                _why_len = "handoff %d 字 > summary_max_chars %d" % (
+                    rot_metrics["summary_chars"], rot_metrics["summary_max_chars"])
+                if (doc.get("size") or {}).get("hard_overflow"):
+                    # 2026-12-28：低优先级槽位都淘汰完了仍超限 → 是 hard_constraints 本身太长，明确报因。
+                    _hc = (doc.get("slots") or {}).get("hard_constraints") or []
+                    _why_len += ("（低优先级槽位已全部淘汰，只剩 %d 条 hard_constraints 共约 %d 字本身超限；"
+                                 "需人工精简硬约束或调大 summary_max_chars）"
+                                 % (len(_hc), sum(len(str(x.get("text") or "")) for x in _hc)))
+                _review_reasons.append(_why_len)
             if cin > 0 and cout == 0:
                 _review_reasons.append("硬约束从 %d 条降为 0 条" % cin)
             if _review_reasons:
@@ -6948,6 +6995,9 @@ async def h_openai_images(request):
     data_list = []
     created = int(time.time())
     d = CFG["defaults"]
+    # 2026-12-28: 同一次 n>1 请求内每张 seed 递增，与 h_image 的 seed 派生逻辑一致；
+    # 原实现指定 seed 时 n 张共用同一种子，会出 n 张相同图（seed 空串也按未指定处理）。
+    base_seed = body.get("seed")
     for i in range(n):
         # 复用已验证的出图流水线：建 job → 队列/执行器 → 轮询到 done
         job = {
@@ -6957,8 +7007,8 @@ async def h_openai_images(request):
             "width": w, "height": h, "steps": steps,
             "cfg": float(body.get("cfg", d.get("cfg", 3.0))),
             "lora": body.get("lora"),
-            "seed": int(body.get("seed") if body.get("seed") is not None
-                        else (int(time.time() * 1000) % (2 ** 31))),
+            "seed": (int(base_seed) + i if (base_seed is not None and str(base_seed) != "")
+                     else int(time.time() * 1000 + i * 7919) % (2 ** 31)),
             "created": time.time(), "started": None, "finished": None,
             "image_path": None,
         }
@@ -7792,6 +7842,16 @@ def make_app():
         register_outbox(app)
     except Exception as e:
         log("⚠ 出件箱路由挂载失败：%r" % e)
+    # 2026-12-28 站点功能：/status 状态页 + /f 文件分享站（必须在兜底路由之前）
+    try:
+        wb_status_page.register(app, api=sys.modules[__name__])
+    except Exception as e:
+        log("⚠ 状态页路由挂载失败：%r" % e)
+    try:
+        wb_share.register(app, log=log, resolve_job=_resolve_image,
+                          resolve_outbox=phone_outbox.resolve)
+    except Exception as e:
+        log("⚠ 文件分享路由挂载失败：%r" % e)
     sessions_store.register(app)
     imgstore.register(app)          # /api/img/chat/<hash>.<ext> 对话图
     # ★ 兜底路由必须最后加：aiohttp 按注册顺序匹配，先加会把所有具体路由吞掉

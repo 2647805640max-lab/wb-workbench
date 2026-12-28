@@ -26,6 +26,7 @@
     sig: '',
     saving: {},
     saved: {},
+    sharing: {},     /* outbox id -> true：分享创建请求进行中（防连点；失败恢复） */
     notifiedMax: 0,
     meta: '',
     latest: 0,        /* 时间码：已同步到的最大 ts；下轮带 since 只取更新的 */
@@ -107,6 +108,7 @@
     while (n && n !== el.scroll) {
       if (n.getAttribute) {
         if (n.getAttribute('data-fl-save')) { saveItem(n.getAttribute('data-fl-save')); return; }
+        if (n.hasAttribute('data-share-outbox')) { shareItem(n.getAttribute('data-share-outbox')); return; }
         if (n.getAttribute('data-fl-view')) {
           var it = itemById(n.getAttribute('data-fl-view'));
           if (it && el.light && el.lightImg) {
@@ -137,7 +139,8 @@
            (it.text ? '<div class="fl-caption">' + esc(it.text) + '</div>' : '') +
            '<div class="fl-actions"><button class="fl-act" type="button" data-fl-save="' + id + '">' +
              (S.saved[id] ? '已保存 ✓' : (S.saving[id] ? '保存中…' : '保存到手机')) +
-           '</button></div>' +
+           '</button><button class="fl-act fl-act--share" type="button" data-share-outbox="' + id + '" aria-label="分享 ' + esc(it.name || '文件') + '"' +
+             (S.sharing[it.id] ? ' disabled aria-busy="true">分享中…' : '>分享') + '</button></div>' +
          '</div></article>';
     return h;
   }
@@ -321,9 +324,53 @@
     }
   }
 
+  /* 分享：交给 pc-share.js（WBShare.createFromOutbox）走 /api/pc/share/create；
+     成功/失败都由 WBShare toast。这里只负责防连点（data-busy 由 disabled/aria-busy 表达）与失败恢复。 */
+  function shareItem(id) {
+    if (!id || S.sharing[id]) return;
+    if (!global.WBShare || typeof global.WBShare.createFromOutbox !== 'function') {
+      C.toast('分享功能不可用：需要新版 App', 'err');
+      return;
+    }
+    S.sharing[id] = true;
+    paintShareBtn(id);
+    var p = null;
+    try { p = global.WBShare.createFromOutbox(id); } catch (e) { p = null; }
+    Promise.resolve(p).then(function (res) {
+      delete S.sharing[id];
+      paintShareBtn(id);
+      if (!res) C.toast('分享失败：未知错误', 'err');
+      /* res.ok === false：WBShare 已经 toast 过错误；res.ok === true：WBShare 已 toast「已创建分享链接」 */
+    }, function (e) {
+      delete S.sharing[id];
+      paintShareBtn(id);
+      C.toast('分享失败：' + ((e && e.message) || '未知错误'), 'err');
+    });
+  }
+
+  function paintShareBtn(id) {
+    if (!el.scroll) return;
+    var btns = el.scroll.querySelectorAll('[data-share-outbox]');
+    for (var i = 0; i < btns.length; i++) {
+      if (btns[i].getAttribute('data-share-outbox') !== id) continue;
+      var busy = !!S.sharing[id];
+      btns[i].disabled = busy;
+      if (busy) { btns[i].setAttribute('aria-busy', 'true'); btns[i].textContent = '分享中…'; }
+      else { btns[i].removeAttribute('aria-busy'); btns[i].textContent = '分享'; }
+    }
+  }
+
+  /* 2026-12-28：文件页可见（S.visible）时保持每 8s 轮询；页面在前台但停在别的 tab 时不再 8s 空转，
+     降频为每 OFFVIEW_EVERY 个 tick（6×8s=48s）拉一次 since 增量。该增量仍走 applyResult → handleSeen：
+     有新文件时照旧点亮 #filesDot 并 notifyNew()，只是最多晚 48s；#filesDot 依赖这轮轮询，不能简单关掉。 */
+  var OFFVIEW_EVERY = 6;
+  var tickN = 0;
   function tick() {
     if (document.hidden) return;
-    if (C.state && C.state.conn === 'ok') refresh(false);
+    if (!(C.state && C.state.conn === 'ok')) return;
+    tickN++;
+    if (S.visible) { tickN = 0; refresh(false); return; }
+    if (tickN % OFFVIEW_EVERY === 0) refresh(false);
   }
   function startTimer() {
     if (S.timer) return;
@@ -338,7 +385,11 @@
     startTimer();
     try {
       document.addEventListener('visibilitychange', function () {
-        if (!document.hidden && C.state && C.state.conn === 'ok' && !S.visible) refresh(false);
+        /* 回到前台：立即同步一次（可见时刷新列表；不可见时只更新红点/通知）；隐藏时 tick 自己会停 */
+        if (document.hidden) return;
+        if (!(C.state && C.state.conn === 'ok')) return;
+        tickN = 0;
+        refresh(false);
       });
     } catch (e) { /* 忽略 */ }
   }

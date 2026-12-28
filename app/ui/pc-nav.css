@@ -1,0 +1,493 @@
+/* =========================================================
+   私人工作台 0.0.10 · vc91 壳层（pc-nav.css，ui-shell）
+   ---------------------------------------------------------
+   只负责壳层结构：小顶栏（标题行 + 连接状态行）/ 底部 5 栏 /
+   资料子标签（APG Tabs）/ 电脑页滚动容器 / 断线横幅 / 安全区与
+   toast·composer 避让。不改各模块内部样式。
+   规范依据：docs/UI-REF-20261229.md（§1.4 / §2.4 / §3.3 / §4.3 / §6）。
+   事实约束：
+     · 底栏 64px + env(safe-area-inset-bottom)，安全区只在这里加一次；
+     · composer 不再叠 safe-area-bottom（底栏负责）；
+     · 激活项 = 64×32 accent-soft 胶囊 + accent 图标 + text-strong 标签，
+       未激活一律 text-secondary（不用 text-muted，浅色下不达 4.5:1）；
+     · .main 不建 stacking context：模块里 position:fixed 的浮层
+       （任务详情 58 / 生图查看 70–74 / 文件灯箱 90）继续盖过底栏（30），
+       仍低于 toast（80）与全局 #imgview（300）。
+   ========================================================= */
+
+:root {
+  --wb-nav-h: 64px;          /* 底栏容器高（不含安全区）；toast 定位也用它 */
+  --wb-composer-h: 0px;      /* 由 pc-chat.js 写入：当前对话页 composer 实际高度 */
+}
+
+/* ---------- 1. 主区不再建 stacking context ---------- */
+.main {
+  z-index: auto;
+}
+
+/* ---------- 2. 小顶栏：标题行 + 连接状态行 ---------- */
+.top {
+  min-height: calc(60px + env(safe-area-inset-top, 0px));
+  padding: calc(2px + env(safe-area-inset-top, 0px)) 8px 2px 12px;
+  gap: 2px;
+  align-items: center;
+}
+
+.top__lead {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+}
+
+.top__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+  height: 28px;
+}
+
+/* 会话选择器（仅对话页）：数据标题可省略 */
+.sesspick {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  margin-left: -6px;
+  padding: 0 6px;
+  gap: 2px;
+  border-radius: 10px;
+  color: var(--text-strong);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.sesspick:active { background: var(--surface-soft); }
+.sesspick__title { flex: 0 1 auto; min-width: 0; }
+.sesspick__chev { flex: none; margin-top: -1px; font-size: 11px; opacity: .55; }
+
+/* 非对话页页面标题 */
+.top__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0 2px;
+  color: var(--text-strong);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top__actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+
+/* 图标按钮：视觉 44×44，热区 48×48（::before 外扩 2px） */
+.iconbtn {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  border-radius: 50%;
+  color: var(--text-secondary);
+}
+.iconbtn::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+}
+.iconbtn .icon { width: 22px; height: 22px; }
+.iconbtn:active {
+  transform: scale(.94);
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+/* 连接状态：标题下第二行，轻量胶囊；正文过长省略（完整内容在 title / aria-label） */
+.top__lead .conn {
+  align-self: flex-start;
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  min-height: 28px;
+  margin-top: 0;
+  padding: 0 6px 0 0;
+  gap: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  position: relative;
+  text-align: left;
+}
+/* 热区外扩到 40px（视觉仍是 28px 的轻盈状态行） */
+.top__lead .conn::after {
+  content: "";
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  top: -2px;
+  bottom: -10px;
+}
+.top__lead .conn:active { background: var(--surface-soft); }
+.top__lead .conn .conn__body {
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+.top__lead .conn__sub {
+  padding-left: 13px;
+  padding-right: 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+.top__lead .conn__sub::before { left: 1px; top: 50%; width: 6px; height: 6px; margin-top: -3px; }
+.top__lead .conn--ok .conn__sub::before { background: var(--success); }
+.top__lead .conn--fail .conn__sub { color: var(--danger); }
+.top__lead .conn--checking .conn__sub { color: var(--text-secondary); }
+
+/* ---------- 3. 资料页：固定子标签 + 三块面板 ---------- */
+#dataView { overflow: hidden; }
+
+.data-tabs {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  padding: 4px 12px 6px;
+}
+
+.data-seg {
+  flex: 1 1 auto;
+  display: flex;
+  width: 100%;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-soft);
+}
+
+/* 视觉 40px + 外层 padding 4 = 48；::before 再把热区撑到 48 */
+.data-seg .seg__btn {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 10px;
+  gap: 5px;
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.data-seg .seg__btn::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -4px;
+  bottom: -4px;
+}
+.data-seg .seg__btn:active { background: var(--surface-hover); }
+.data-seg .seg__btn.is-on,
+:root[data-theme="light"] .data-seg .seg__btn.is-on {
+  background: var(--accent-soft);
+  color: var(--text-strong);
+  font-weight: 600;
+  box-shadow: none;
+}
+.data-seg .seg__btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.data-seg .seg__dot {
+  top: 5px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px var(--surface-soft);
+}
+
+.data-panels {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.data-panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+#briefRoot,
+#filesRoot {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+#shareRoot {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ---------- 4. 电脑页滚动容器 ---------- */
+#computerView { overflow: hidden; }
+#computerRoot {
+  height: 100%;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+/* ---------- 5. 断线横幅（composer 之后、底栏之前；不遮挡输入/底栏） ---------- */
+.offlinebar {
+  position: relative;
+  z-index: 28;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 2px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--danger-soft);
+  color: var(--text);
+}
+.offlinebar__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.offlinebar__txt {
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.offlinebar__btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-solid);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.offlinebar__btn:active { transform: scale(.97); }
+.offlinebar__btn--snap {
+  margin-left: auto;
+  padding-right: 2px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+}
+
+/* ---------- 6. 底部 5 栏导航（M3 Navigation Bar 式，64px + safe-bottom） ---------- */
+.bvnav {
+  position: relative;
+  z-index: 30;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 0 2px env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid var(--border);
+  background: var(--surface-solid);
+}
+
+.bvnav__item {
+  flex: 1 1 0;
+  min-width: 0;
+  height: var(--wb-nav-h);
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: center;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 160ms ease;
+}
+
+/* 激活指示器 pill：64×32，accent-soft，无描边 */
+.bvnav__ind {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  max-width: 100%;
+  height: 32px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background 180ms ease, transform 120ms ease;
+}
+.bvnav__ind .icon {
+  width: 24px;
+  height: 24px;
+  color: inherit;
+  stroke-width: 1.9;
+}
+
+.bvnav__lbl {
+  display: block;
+  max-width: 100%;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: .005em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bvnav__item.is-on { color: var(--text-strong); }
+.bvnav__item.is-on .bvnav__ind { background: var(--accent-soft); }
+.bvnav__item.is-on .bvnav__ind .icon { color: var(--accent); }
+.bvnav__item.is-on .bvnav__lbl { font-weight: 600; }
+.bvnav__item:not(.is-on):active .bvnav__ind { background: var(--surface-soft); }
+.bvnav__item:active .bvnav__ind { transform: scale(.95); }
+.bvnav__item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+  border-radius: 14px;
+}
+
+/* 任务未读 badge：16px 高、圆角 8；99+ 自动加宽 */
+.bvnav__badge {
+  position: absolute;
+  top: 1px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--danger);
+  color: var(--on-danger);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px var(--surface-solid);
+}
+
+/* 资料 · 新文件小圆点：6×6 */
+.bvnav__dot {
+  position: absolute;
+  top: 4px;
+  right: 20px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px var(--surface-solid);
+}
+
+/* ---------- 7. 安全区只算一次：composer 不再叠 safe-bottom ---------- */
+.composer {
+  padding: 4px 12px 8px;
+}
+
+/* ---------- 8. toast：避开底栏；对话页再避开 composer 实际高度；离线条再让 44px ---------- */
+#toast {
+  bottom: calc(var(--wb-nav-h, 64px) + env(safe-area-inset-bottom, 0px) + 12px);
+}
+body.tab-chat:not(.sheet-open) #toast {
+  bottom: calc(var(--wb-nav-h, 64px) + var(--wb-composer-h, 112px) + env(safe-area-inset-bottom, 0px) + 12px);
+}
+body.wb-offline:not(.tab-chat):not(.sheet-open) #toast {
+  bottom: calc(var(--wb-nav-h, 64px) + 48px + env(safe-area-inset-bottom, 0px) + 12px);
+}
+body.wb-offline.tab-chat:not(.sheet-open) #toast {
+  bottom: calc(var(--wb-nav-h, 64px) + var(--wb-composer-h, 112px) + 48px + env(safe-area-inset-bottom, 0px) + 12px);
+}
+
+/* 键盘弹起（visualViewport 判定，pc-chat.js）：底栏临时让位，composer 贴键盘 */
+body.kb-open .bvnav { display: none; }
+
+/* ---------- 9. 窄屏微调（360 宽） ---------- */
+@media (max-width: 374px) {
+  .sesspick,
+  .top__title { font-size: 18px; }
+  .top { padding-left: 10px; padding-right: 6px; }
+  .data-tabs { padding-left: 10px; padding-right: 10px; }
+  .offlinebar { gap: 6px; padding-left: 10px; padding-right: 10px; }
+  .offlinebar__btn { padding: 0 9px; }
+  .offlinebar__btn--snap { padding-right: 0; }
+}
+
+/* ---------- 10. 减少动效 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .bvnav__ind,
+  .bvnav__item,
+  .bvnav__badge,
+  .iconbtn,
+  .sesspick,
+  .offlinebar,
+  .data-seg .seg__btn {
+    transition: none !important;
+    animation: none !important;
+  }
+  .bvnav__item:active .bvnav__ind,
+  .iconbtn:active,
+  .offlinebar__btn:active { transform: none !important; }
+}

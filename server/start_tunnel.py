@@ -1,4 +1,4 @@
-"""把本机 wb_api(:8210) 通过 SSH 反向隧道暴露到 RackNerd VPS 的公网端口。
+"""把本机 wb_api(:8210) 通过 SSH 反向隧道暴露到 <VPS_PROVIDER> VPS 的公网端口。
 
 背景（2026-12-06）：
     手机上的 Tailscale 占用了唯一的 VPN 位，和用户的代理 App 抢槽位；

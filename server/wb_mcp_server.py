@@ -213,6 +213,28 @@ def _guard_text(name, text):
     return text
 
 
+def _error_text_with_hint(text, summary):
+    """失败结果回给 Pi 前，把可读的错误摘要补进 JSON 的 error 字段（不改 ok 判定）。
+
+    2026-12-28：run_sandboxed 失败时 raw.error 常为空串，shaper 只留 exit_code/output_tail；
+    这里保证模型一定看到一句人话（与写入 tool_executions.error_json 的是同一条摘要）。
+    """
+    if not summary:
+        return text
+    try:
+        d = json.loads(text)
+    except Exception:
+        d = None
+    if isinstance(d, dict):
+        cur = str(d.get("error") or "")
+        if (not cur) or ("未提供原因" in cur) or (cur in ("None", "null")):
+            d["error"] = summary
+            return json.dumps(d, ensure_ascii=False)
+        return text
+    return (text + "\n[error] " + summary) if text else json.dumps(
+        {"ok": False, "error": summary}, ensure_ascii=False)
+
+
 @_server.call_tool()
 async def _call_tool(name: str, arguments: dict):
     args = arguments or {}
@@ -265,12 +287,22 @@ async def _call_tool(name: str, arguments: dict):
             {"ok": False, "error": "E_TOOL",
              "message": "工具执行失败（详情见 PC 日志）"}, ensure_ascii=False))
 
+    # 2026-12-28：失败时把真因（exit_code/异常/output_tail 末行）写进 error_json，别再一律
+    # 记 "tool returned ok=False"；摘要与回给 Pi 的 error 字段同源，脱敏 + 限长。
+    _err_sum = None
+    if not ok:
+        try:
+            _err_sum = tools.tool_error_summary(name, result, text)
+        except Exception:
+            _err_sum = "%s: 失败但生成错误摘要时异常" % name
     if _led is not None and _el is not None:
         try:
             _el.finish(_led["execution_id"], bool(ok), text, result,
-                       error=None if ok else "tool returned ok=False")
+                       error=_err_sum)
         except Exception:
             pass
+    if not ok:
+        text = _error_text_with_hint(text, _err_sum)
     # 证据门（只对检索类工具）
     if name == "search_notes":
         gated = _gate_search_notes(args.get("query") or "", result)

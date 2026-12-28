@@ -404,12 +404,29 @@
   }
 
   /* ---------------- 渲染：未读结果 ---------------- */
+  /* vc91：底部「任务」栏 badge 与未读计数同步（renderUnread 钩子；离开任务页后保留，不回零） */
+  function syncNavBadge(count) {
+    try {
+      var b = document.getElementById('navTasksBadge');
+      if (!b) return;
+      var n = Math.max(0, Number(count) || 0);
+      if (n > 0) {
+        b.textContent = n > 99 ? '99+' : String(n);
+        b.hidden = false;
+      } else {
+        b.textContent = '';
+        b.hidden = true;
+      }
+    } catch (e) { /* 忽略：badge 只是增强，不影响任务页 */ }
+  }
+
   function renderUnread() {
     var box = $('tasksUnread');
-    if (!box) return;
     var list = T.unread || [];
     var count = Number(T.unreadCount);
     if (!isFinite(count) || count < 0) count = list.length;
+    syncNavBadge(count);
+    if (!box) return;
     if (!(count > 0)) {
       if (lastUnreadHtml !== '' || !box.hidden) {
         lastUnreadHtml = '';
@@ -1039,7 +1056,7 @@
     lastDetailHtml = '';
     T.root.innerHTML =
       '<div class="tk-page">' +
-      '  <div class="tk-res" id="taskRes" aria-live="polite"></div>' +
+      '  <div class="tk-res" id="taskRes" aria-live="polite" role="button" tabindex="0" aria-haspopup="dialog" aria-label="查看电脑状态：显存、内存、队列与链路"></div>' +
       '  <section class="tk-unread" id="tasksUnread" aria-label="未读结果" hidden></section>' +
       '  <div class="tk-head">' +
       '    <h2 class="tk-head__t">任务</h2>' +

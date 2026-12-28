@@ -47,10 +47,39 @@
 
   function byId(id) { return document.getElementById(id); }
 
-  function fmtTime() {
-    var d = new Date();
+  /* 2026-12-28（vc89）：不再用手机当前时间冒充「更新于」。
+     数据自身时间 = news.generatedAt / trending.generatedAt 取较新者（PC 本地 'YYYY-MM-DD HH:MM:SS'）；
+     都缺失才退回缓存 savedAt、再退回上次成功拉取时刻。 */
+  function parseWhen(v) {
+    if (typeof v === 'number' && isFinite(v) && v > 0) return v > 1e12 ? v : v * 1000;
+    if (typeof v === 'string') {
+      var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(v);
+      if (m) {
+        var d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+        var t = d.getTime();
+        if (isFinite(t)) return t;
+      }
+      var t2 = Date.parse(v);
+      if (isFinite(t2)) return t2;
+    }
+    return 0;
+  }
+  function fmtStamp(ts) {
+    if (!(ts > 0)) return '';
+    var d = new Date(ts), now = new Date();
     function p(n) { return (n < 10 ? '0' : '') + n; }
-    return p(d.getHours()) + ':' + p(d.getMinutes());
+    var hm = p(d.getHours()) + ':' + p(d.getMinutes());
+    if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) return hm;
+    return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + hm;
+  }
+  function dataTime(d) {
+    if (!d) return 0;
+    var a = parseWhen(d.news && d.news.generatedAt);
+    var b = parseWhen(d.trending && d.trending.generatedAt);
+    var t = Math.max(a || 0, b || 0);
+    if (t > 0) return t;
+    if (S.cachedAt > 0) return S.cachedAt;
+    return S.fetchedAt > 0 ? S.fetchedAt : 0;
   }
 
   function buildShell() {
@@ -258,8 +287,23 @@
       body.innerHTML = '<div class="br-empty">简报还没生成：早上 09:25（GitHub）/ 09:30（新闻详读）自动更新，或对模型说「更新我的每日简报」。</div>';
       return;
     }
-    if (meta) meta.textContent = '更新于 ' + fmtTime() + ' · 20s 自动刷新';
-    body.innerHTML = renderNews(d.news, d.qis) + renderGh(d.trending);
+    var dataWhen = fmtStamp(dataTime(d));
+    var cacheOnly = !S.fetchedAt && S.cachedAt > 0;   /* 刚打开、先用手机缓存画的，还没刷新回来 */
+    if (meta) {
+      if (S.stale) {
+        meta.textContent = '缓存 · 可能过期' + (dataWhen ? ' · 数据时间 ' + dataWhen : '') +
+          (S.cachedAt > 0 ? ' · 缓存于 ' + fmtStamp(S.cachedAt) : '');
+      } else if (cacheOnly) {
+        meta.textContent = '缓存 · 数据时间 ' + (dataWhen || '—') + ' · 刷新中…';
+      } else {
+        meta.textContent = (dataWhen ? '更新于 ' + dataWhen : '已更新') + ' · 20s 自动刷新';
+      }
+    }
+    var staleNote = S.stale
+      ? '<div class="br-stale">刷新失败：以下为缓存内容' + (dataWhen ? '（数据时间 ' + esc(dataWhen) + '）' : '') +
+        '，可能已过期；每 20 秒会自动重试。</div>'
+      : '';
+    body.innerHTML = staleNote + renderNews(d.news, d.qis) + renderGh(d.trending);
   }
 
   function refresh(force) {

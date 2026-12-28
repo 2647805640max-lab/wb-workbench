@@ -46,6 +46,7 @@
 
   var S = {
     view: 'chat',
+    lastDataView: 'brief',              /* vc91：底栏「资料」记住上次的子视图（默认简报） */
     busy: false,
     stopRequested: false,
     sendSeq: 0,                         /* 每次 send 的轮次令牌：stop/newChat 后旧 ensureConnected 回调作废 */
@@ -108,12 +109,27 @@
   function cacheEls() {
     el.app = $('app');
     el.connPill = $('connPill');
-    el.connLabel = $('connLabel');
     el.connSub = $('connSub');
     el.newChatBtn = $('newChatBtn');
     el.settingsBtn = $('settingsBtn');
-    el.modeSeg = $('modeSeg');
-    el.engineMeta = $('engineMeta');
+    /* vc91 壳层：顶栏标题 / 底部 5 栏 / 资料子标签 / 电脑页 / 离线横幅（旧 #modeSeg、#engineMeta 已从 DOM 移除） */
+    el.topTitle = $('topTitle');
+    el.sessMenuBtn = $('sessMenuBtn');
+    el.bvNav = $('bvNav');
+    el.dataView = $('dataView');
+    el.dataSeg = $('dataSeg');
+    el.briefView = $('briefView');
+    el.filesView = $('filesView');
+    el.shareView = $('shareView');
+    el.computerView = $('computerView');
+    el.computerRoot = $('computerRoot');
+    el.localimgView = $('localimgView');
+    el.localimgFrame = $('localimgFrame');
+    el.offlineBar = $('offlineBar');
+    el.offlineBarStatus = $('offlineBarStatus');
+    el.offlineBarSnap = $('offlineBarSnap');
+    el.filesDot = $('filesDot');
+    el.navDataDot = $('navDataDot');
     el.chatView = $('chatView');
     el.thread = $('thread');
     el.empty = $('emptyState');
@@ -562,20 +578,9 @@
   /* =========================================================
    * 顶栏 / 握手状态
    * ======================================================= */
-  function updateEngineMeta(mode, rttMs) {
+  /* vc91：顶栏引擎小字随旧顶部分段一起移除；这里只记录模式供内部判断（各调用点保留，只是不再画顶栏） */
+  function noteMode(mode) {
     if (mode) S.knownMode = mode;
-    if (!el.engineMeta) return;
-    var st = C.state;
-    var hs = st.hs || {};
-    if (st.conn !== 'ok' || !st.hs) {
-      el.engineMeta.textContent = '';
-      return;
-    }
-    var m = S.knownMode || hs.mode || 'text';
-    var txt = modeName(m);
-    var r = fmtEngineRtt(rttMs != null ? rttMs : hs.rttMs);
-    if (r) txt += ' · ' + r;
-    el.engineMeta.textContent = txt;
   }
 
   function updateConnUI() {
@@ -613,7 +618,7 @@
       }
     }
     setText('connSub', sub);
-    updateEngineMeta();
+    noteMode();
   }
 
   /* 2026-12-21：顶栏原“私人工作台”位置 = 历史会话入口；有当前会话时显示它的首句。 */
@@ -704,12 +709,14 @@
     else if (conn === 'checking') txt = '正在与电脑握手';
     else txt = '与电脑握手成功后才能发送';
     el.composerHint.textContent = txt;
+    syncComposerVar();                  /* vc91：提示行出现/消失会改变 composer 高度 → 更新 toast 底距变量 */
   }
 
   function onConn() {
     var st = C.state;
     if (st.conn === 'ok' && st.hs && st.hs.mode) S.knownMode = st.hs.mode;
     updateConnUI();
+    syncOfflineBar();                   /* vc91：离线横幅跟随握手状态（电脑页不显示） */
     updateSendBtn();
     updateHint();
     updateEmpty();
@@ -737,7 +744,7 @@
     if (conn === 'fail') {
       C.handshake(true).catch(noop);
     } else if (conn === 'ok') {
-      openSheet();
+      setView('computer');              /* vc91：连接正常 → 电脑页（电脑状态 Sheet 仍由任务页 #taskRes 打开） */
     }
   }
 
@@ -2705,7 +2712,7 @@
   }
 
   function updateEngineSwitching() {
-    if (el.engineMeta) el.engineMeta.textContent = '正在切回文本引擎…';
+    /* vc91：顶栏引擎小字已移除；切换提示由消息阶段文案（SWITCH_TEXT）承担 */
   }
 
   function waitForText(a) {
@@ -2769,7 +2776,7 @@
       m = m || {};
       var hasMode = !!m.mode;
       var mode = m.mode || (C.state.hs && C.state.hs.mode) || 'text';
-      updateEngineMeta(hasMode ? mode : null);
+    noteMode(hasMode ? mode : null);
       var switchingToImage = !!(m.switching && m.target && m.target !== 'text');
       var needWait = (mode !== 'text') || switchingToImage;
       if (!needWait) return null;
@@ -2794,10 +2801,10 @@
       return start.then(function () {
         return waitForText(a);
       }).then(function () {
-        updateEngineMeta('text');
+        noteMode('text');
         try { C.refreshHandshake(); } catch (e3) { /* 忽略 */ }
       }, function (err) {
-        updateEngineMeta(S.knownMode || null);
+        noteMode(S.knownMode || null);
         throw err;
       });
     }, function (e) {
@@ -3089,7 +3096,7 @@
     a.errorCode = (err && err.code) || '';
     if (!a.requestAttempted) a.preDispatch = true;
     a.gotError = true;
-    updateEngineMeta(S.knownMode || null);
+    noteMode(S.knownMode || null);
     finalize(a, 'error');
   }
 
@@ -3577,25 +3584,59 @@
     });
   }
 
+  /* 2026-12-28（vc89）：分块上传加超时与块级重试。
+     - 单块单次尝试 60s 超时（AbortController；块 1MB，约 <17KB/s 视为卡死）。选 60s 而非 90s：最坏 3 次尝试 180s 内必出结果，
+       不把「上传中」无限挂住；慢网通常只是某一两块卡住，重试会续上。
+     - retryable=false 的错误（HTTP 4xx（408/429 除外）、服务端明确 code 失效）不重试；取消/附件被移除也不重试。
+     - 不改上传协议与 /api/pc/upload/* 契约；_missing 仍由 initUpload / status 返回，成功一块才从 _missing 移除。 */
+  var UPLOAD_CHUNK_TIMEOUT_MS = 60000;
+  var UPLOAD_CHUNK_RETRY_DELAYS = [500, 1500];   /* 最多 2 次重试（共 3 次尝试），间隔 0.5s / 1.5s */
+
   function putUploadChunk(uploadId, index, buf) {
     var url = '/api/pc/upload/chunk?id=' + encodeURIComponent(uploadId) + '&index=' + index;
-    return fetch(url, {
+    var ctl = null;
+    try { if (typeof AbortController === 'function') ctl = new AbortController(); } catch (e) { ctl = null; }
+    var timedOut = false;
+    var timer = ctl ? setTimeout(function () { timedOut = true; try { ctl.abort(); } catch (e) { /* 忽略 */ } }, UPLOAD_CHUNK_TIMEOUT_MS) : null;
+    function done() { if (timer) { clearTimeout(timer); timer = null; } }
+    var init = {
       method: 'PUT',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: buf,
       cache: 'no-store'
-    }).then(function (r) {
+    };
+    if (ctl) init.signal = ctl.signal;
+    return fetch(url, init).then(function (r) {
       return r.text().then(function (t) {
+        done();
         var j = null;
         try { j = JSON.parse(t); } catch (e) { j = null; }
-        if (!r.ok) throw new Error((j && (j.error || j.message)) || ('上传失败（HTTP ' + r.status + '）'));
-        if (j && j.ok === false) throw new Error(j.error || '上传分块失败');
+        if (!r.ok) {
+          var he = new Error((j && (j.error || j.message)) || ('上传失败（HTTP ' + r.status + '）'));
+          he.retryable = !(r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429);
+          throw he;
+        }
+        if (j && j.ok === false) {
+          var je = new Error(j.error || '上传分块失败');
+          var jc = String((j && j.code) || '');
+          if (jc) je.code = jc;
+          je.retryable = !/(expired|invalid|not.?found|no.?such|gone|cancel|too.?large|quota)/i.test(jc);
+          throw je;
+        }
         return j || {};
       });
     }, function (e) {
+      done();
+      if (timedOut || (e && e.name === 'AbortError')) {
+        var te = new Error('分块上传超时（' + Math.round(UPLOAD_CHUNK_TIMEOUT_MS / 1000) + ' 秒）');
+        te.code = 'CHUNK_TIMEOUT';
+        te.retryable = true;
+        throw te;
+      }
       var m = (e && e.message) || '网络错误';
-      if (/failed to fetch|networkerror|load failed|network request failed/i.test(m)) m = '本机服务无响应';
-      throw new Error(m);
+      var ne = new Error(/failed to fetch|networkerror|load failed|network request failed/i.test(m) ? '本机服务无响应' : m);
+      ne.retryable = true;
+      throw ne;
     });
   }
 
@@ -3641,21 +3682,41 @@
     var missing = (att._missing || []).slice();
     var total = Math.max(1, att._total || 1);
     var chain = Promise.resolve();
-    missing.forEach(function (idx) {
-      chain = chain.then(function () {
-        if (!isAttAlive(att) || att.cancelled) return;
-        var start = idx * att._chunkSize;
-        var end = Math.min(att.size || 0, start + att._chunkSize);
+    /* 单块：首试 + 最多 2 次重试（0.5s / 1.5s 退避）；每次重试前重新确认附件仍有效、未被取消 */
+    function sendChunk(idx) {
+      var start = idx * att._chunkSize;
+      var end = Math.min(att.size || 0, start + att._chunkSize);
+      var attempts = 0;
+      function attempt() {
+        if (!isAttAlive(att) || att.cancelled) return Promise.reject(new Error('已取消'));
         return blobToArrayBuffer(file.slice(start, end)).then(function (buf) {
-          if (!isAttAlive(att)) return;
-          return putUploadChunk(att.uploadId, idx, buf).then(function () {
-            if (!isAttAlive(att)) return;
+          if (!isAttAlive(att) || att.cancelled) throw new Error('已取消');
+          return putUploadChunk(att.uploadId, idx, buf).then(function (res) {
+            if (!isAttAlive(att)) return res;
             att._missing = (att._missing || []).filter(function (x) { return x !== idx; });
             var doneN = Math.max(0, (att._total || 0) - att._missing.length);
             att.progress = Math.min(99, Math.round((doneN / total) * 100));
             renderAttach();
+            return res;
+          }, function (e) {
+            attempts++;
+            if (attempts > UPLOAD_CHUNK_RETRY_DELAYS.length) throw e;
+            if (e && e.retryable === false) throw e;
+            if (!isAttAlive(att) || att.cancelled) throw e;
+            var wait = UPLOAD_CHUNK_RETRY_DELAYS[attempts - 1];
+            return C.delay(wait).then(function () {
+              if (!isAttAlive(att) || att.cancelled) throw e;
+              return attempt();
+            });
           });
         });
+      }
+      return attempt();
+    }
+    missing.forEach(function (idx) {
+      chain = chain.then(function () {
+        if (!isAttAlive(att) || att.cancelled) return;
+        return sendChunk(idx);
       });
     });
     return chain;
@@ -3994,83 +4055,149 @@
   global.WBVoiceResult = handleVoiceResult;
 
   /* =========================================================
-   * 视图切换
+   * 视图切换（vc91：底部 5 栏 + 资料子标签 + 电脑页 + 离线横幅）
    * ======================================================= */
+  var VIEWS = ['chat', 'image', 'tasks', 'brief', 'files', 'share', 'computer', 'localimg'];
+  var DATA_VIEWS = ['brief', 'files', 'share'];
+  var TOP_TITLE = { image: '生图', tasks: '任务', data: '资料', brief: '资料', files: '资料', share: '资料', computer: '电脑', localimg: '本机生图' };
+
+  function inData(v) { return v === 'brief' || v === 'files' || v === 'share'; }
+  function mainTabOf(v) {
+    if (inData(v)) return 'data';
+    if (v === 'localimg') return 'image';
+    return v;
+  }
+  /* 每个逻辑视图对应的模块；模块尚未加载 / 缺方法都不得抛错（typeof 守卫） */
+  function viewApi(v) {
+    if (v === 'image') return global.WBPCImage;
+    if (v === 'tasks') return global.WBPCTasks;
+    if (v === 'brief') return global.WBBrief;
+    if (v === 'files') return global.WBPCFiles;
+    if (v === 'share') return global.WBShare;
+    if (v === 'computer') return global.WBComputer;
+    return null;
+  }
+  function callViewApi(v, name) {
+    if (!v || v === 'chat' || v === 'localimg') return;   /* 对话 / 本机生图不进模块状态机 */
+    var api = viewApi(v);
+    if (api && typeof api[name] === 'function') {
+      try { api[name](); } catch (e) { log(e); }
+    }
+  }
+
+  /* 底栏高亮主栏（data-view，aria-current="page" + .is-on）；资料子标签高亮当前子视图（APG Tabs：aria-selected + roving tabindex） */
+  function syncNav(tab) {
+    if (el.bvNav) {
+      var items = el.bvNav.querySelectorAll('[data-view]');
+      for (var i = 0; i < items.length; i++) {
+        var on = items[i].getAttribute('data-view') === tab;
+        if (on) items[i].classList.add('is-on'); else items[i].classList.remove('is-on');
+        if (on) items[i].setAttribute('aria-current', 'page'); else items[i].removeAttribute('aria-current');
+      }
+    }
+    if (el.dataSeg) {
+      /* 不在资料页时，roving tabindex 仍锚在 lastDataView 上（首次 Tab 进入不会丢失焦点） */
+      var activeSub = inData(S.view) ? S.view : S.lastDataView;
+      var tabs = el.dataSeg.querySelectorAll('[data-subview]');
+      for (var j = 0; j < tabs.length; j++) {
+        var onSub = tabs[j].getAttribute('data-subview') === activeSub;
+        if (onSub) tabs[j].classList.add('is-on'); else tabs[j].classList.remove('is-on');
+        tabs[j].setAttribute('aria-selected', onSub ? 'true' : 'false');
+        tabs[j].setAttribute('tabindex', onSub ? '0' : '-1');
+      }
+    }
+  }
+
+  /* 顶栏：对话 = 会话切换 + 新对话；其它页 = 页面标题。连接胶囊 / 设置常驻 */
+  function syncTop(view) {
+    var isChat = view === 'chat';
+    if (el.sessMenuBtn) el.sessMenuBtn.hidden = !isChat;
+    if (el.newChatBtn) el.newChatBtn.hidden = !isChat;
+    if (el.topTitle) {
+      el.topTitle.hidden = isChat;
+      if (!isChat) el.topTitle.textContent = TOP_TITLE[view] || '私人工作台';
+    }
+  }
+
+  /* 离线横幅：握手失败且不在电脑页时显示（电脑页自带空/错态）；初始也按当前状态渲染一次 */
+  function syncOfflineBar() {
+    if (!el.offlineBar) return;
+    var show = C.state.conn === 'fail' && S.view !== 'computer';
+    el.offlineBar.hidden = !show;
+    if (document.body) {
+      if (show) document.body.classList.add('wb-offline');
+      else document.body.classList.remove('wb-offline');
+    }
+  }
+
+  /* #filesDot 由 pc-files.js 直接读写 hidden；镜像到底栏「资料」项的小圆点 */
+  function syncDataDot() {
+    if (el.navDataDot) el.navDataDot.hidden = !(el.filesDot && !el.filesDot.hidden);
+  }
+
+  /* 把 composer 实际高度写进 body 的 --wb-composer-h（UI-REF §4.3：toast 底距别用魔法数） */
+  function syncComposerVar() {
+    try {
+      if (!document.body) return;
+      var h = 0;
+      if (S.view === 'chat' && el.composer && !el.composer.hidden) h = Math.round(el.composer.getBoundingClientRect().height);
+      document.body.style.setProperty('--wb-composer-h', h + 'px');
+    } catch (e0) { /* 忽略 */ }
+  }
+
   function setView(view) {
-    if (view !== 'image' && view !== 'tasks' && view !== 'brief' && view !== 'files' && view !== 'localimg') view = 'chat';
-    if (S.view === view) return;
+    if (VIEWS.indexOf(view) < 0) view = 'chat';
+    if (S.view === view) {
+      syncNav(mainTabOf(view));
+      syncTop(view);
+      syncOfflineBar();
+      syncDataDot();
+      return;
+    }
     var prev = S.view;
     if (prev === 'chat' && el.thread) {
       S.savedScroll = el.thread.scrollTop;
       S.stick = nearBottom();
     }
+    if (inData(view)) S.lastDataView = view;
     S.view = view;
     C.state.view = view;
-    if (el.modeSeg) {
-      var btns = el.modeSeg.querySelectorAll('[data-view]');
-      for (var i = 0; i < btns.length; i++) {
-        var on = btns[i].getAttribute('data-view') === view;
-        if (on) btns[i].classList.add('is-on');
-        else btns[i].classList.remove('is-on');
-        btns[i].setAttribute('aria-selected', on ? 'true' : 'false');
-      }
-    }
+
+    var dataOn = inData(view);
     if (el.chatView) el.chatView.hidden = view !== 'chat';
     if (el.imageView) el.imageView.hidden = view !== 'image';
     if (el.tasksView) el.tasksView.hidden = view !== 'tasks';
-    var briefViewEl = document.getElementById('briefView');
-    if (briefViewEl) briefViewEl.hidden = view !== 'brief';
-    var filesViewEl = document.getElementById('filesView');
-    if (filesViewEl) filesViewEl.hidden = view !== 'files';
-    var localimgViewEl = document.getElementById('localimgView');
-    if (localimgViewEl) localimgViewEl.hidden = view !== 'localimg';
+    if (el.dataView) el.dataView.hidden = !dataOn;
+    if (el.briefView) el.briefView.hidden = view !== 'brief';
+    if (el.filesView) el.filesView.hidden = view !== 'files';
+    if (el.shareView) el.shareView.hidden = view !== 'share';
+    if (el.computerView) el.computerView.hidden = view !== 'computer';
+    if (el.localimgView) el.localimgView.hidden = view !== 'localimg';
     if (view === 'localimg') {
-      var limF = document.getElementById('localimgFrame');
+      var limF = el.localimgFrame || document.getElementById('localimgFrame');
       if (limF && (!limF.getAttribute('src') || limF.getAttribute('src') === 'about:blank')) {
         limF.src = 'http://127.0.0.1:8082/';
       }
     }
     if (el.composer) el.composer.hidden = view !== 'chat';
     if (document.body) {
-      document.body.classList.remove('view-image', 'view-tasks', 'view-chat', 'view-brief', 'view-files', 'view-localimg');
-      document.body.classList.add('view-' + view);
+      var bcl = document.body.classList;
+      bcl.remove('view-chat', 'view-image', 'view-tasks', 'view-brief', 'view-files', 'view-share', 'view-computer', 'view-localimg', 'view-data');
+      bcl.remove('tab-chat', 'tab-image', 'tab-tasks', 'tab-data', 'tab-computer');
+      bcl.add('view-' + view);
+      bcl.add('tab-' + mainTabOf(view));
     }
-    var imgApi = global.WBPCImage;
-    var taskApi = global.WBPCTasks;
-    var briefApi = global.WBBrief;
-    var filesApi = global.WBPCFiles;
-    /* 生图 / 任务视图都在各自 onShow 里处理；对话流式不在这里停止（后台继续） */
-    if (prev === 'image' && imgApi && typeof imgApi.onHide === 'function') {
-      try { imgApi.onHide(); } catch (e0) { log(e0); }
-    }
-    if (prev === 'tasks' && taskApi && typeof taskApi.onHide === 'function') {
-      try { taskApi.onHide(); } catch (e1) { log(e1); }
-    }
-    if (prev === 'brief' && briefApi && typeof briefApi.onHide === 'function') {
-      try { briefApi.onHide(); } catch (e2) { log(e2); }
-    }
-    if (prev === 'files' && filesApi && typeof filesApi.onHide === 'function') {
-      try { filesApi.onHide(); } catch (e7) { log(e7); }
-    }
-    if (view === 'image') {
-      if (imgApi && typeof imgApi.onShow === 'function') {
-        try { imgApi.onShow(); } catch (e3) { log(e3); }
-      }
-    } else if (view === 'tasks') {
-      if (taskApi && typeof taskApi.onShow === 'function') {
-        try { taskApi.onShow(); } catch (e4) { log(e4); }
-      }
-    } else if (view === 'brief') {
-      if (briefApi && typeof briefApi.onShow === 'function') {
-        try { briefApi.onShow(); } catch (e6) { log(e6); }
-      }
-    } else if (view === 'files') {
-      if (filesApi && typeof filesApi.onShow === 'function') {
-        try { filesApi.onShow(); } catch (e8) { log(e8); }
-      }
-    } else if (view === 'localimg') {
-      /* 本机生图：iframe 自行加载/poll，不进对话状态机 */
-    } else {
+    syncNav(mainTabOf(view));
+    syncTop(view);
+    syncOfflineBar();
+    syncDataDot();
+    syncComposerVar();
+
+    /* 生命周期：先让旧视图休眠，再唤醒新视图（对话流式不在这里停止，后台继续） */
+    callViewApi(prev, 'onHide');
+    callViewApi(view, 'onShow');
+
+    if (view === 'chat') {
       if (S.stick) scrollBottom();
       else if (el.thread && !el.thread.hidden) el.thread.scrollTop = S.savedScroll || 0;
       updateEmpty();
@@ -4090,14 +4217,116 @@
     if (f) f.src = 'http://127.0.0.1:8082/?_=' + Date.now();
   };
 
-  function onModeSegClick(ev) {
+  /* 原生返回键（evaluateJavascript 调用）：① 关电脑状态 Sheet ② 本机生图 → 生图 ③ 非对话 → 对话 ④ false 交原生退出 */
+  global.__wbBack = function () {
+    try {
+      var mon = global.WBMonitor;
+      if (mon && typeof mon.isOpen === 'function' && mon.isOpen()) {
+        if (typeof mon.close === 'function') mon.close();
+        return true;
+      }
+    } catch (e0) { log(e0); }
+    if (S.view === 'localimg') { setView('image'); return true; }
+    if (S.view !== 'chat') { setView('chat'); return true; }
+    return false;
+  };
+
+  /* 底栏点击：data → 上次的资料子视图（默认简报）；其余直接切主栏 */
+  function onBvNavClick(ev) {
     var n = ev.target;
-    while (n && n !== el.modeSeg) {
+    while (n && n !== el.bvNav) {
       if (n.getAttribute && n.getAttribute('data-view')) break;
       n = n.parentNode;
     }
-    if (!n || n === el.modeSeg) return;
-    setView(n.getAttribute('data-view'));
+    if (!n || n === el.bvNav) return;
+    var v = n.getAttribute('data-view');
+    if (v === 'data') setView(inData(S.lastDataView) ? S.lastDataView : 'brief');
+    else if (v === 'chat' || v === 'image' || v === 'tasks' || v === 'computer') setView(v);
+  }
+
+  function onDataSegClick(ev) {
+    var n = ev.target;
+    while (n && n !== el.dataSeg) {
+      if (n.getAttribute && n.getAttribute('data-subview')) break;
+      n = n.parentNode;
+    }
+    if (!n || n === el.dataSeg) return;
+    var sub = n.getAttribute('data-subview');
+    if (inData(sub)) setView(sub);
+  }
+
+  /* tablist 键盘：←/→ 循环（Home/End 首尾）；焦点跟随选中标签 */
+  function onDataSegKeydown(ev) {
+    var key = ev && ev.key;
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'Home' && key !== 'End') return;
+    if (!inData(S.view)) return;
+    var cur = DATA_VIEWS.indexOf(S.view);
+    if (cur < 0) cur = 0;
+    if (key === 'ArrowRight') cur = (cur + 1) % DATA_VIEWS.length;
+    else if (key === 'ArrowLeft') cur = (cur + DATA_VIEWS.length - 1) % DATA_VIEWS.length;
+    else if (key === 'Home') cur = 0;
+    else cur = DATA_VIEWS.length - 1;
+    ev.preventDefault();
+    setView(DATA_VIEWS[cur]);
+    var tabs = el.dataSeg ? el.dataSeg.querySelectorAll('[data-subview]') : [];
+    for (var i = 0; i < tabs.length; i++) {
+      if (tabs[i].getAttribute('data-subview') === DATA_VIEWS[cur]) {
+        try { tabs[i].focus(); } catch (e1) { /* 忽略 */ }
+        break;
+      }
+    }
+  }
+
+  function bindShellNav() {
+    if (el.bvNav) el.bvNav.addEventListener('click', onBvNavClick);
+    if (el.dataSeg) {
+      el.dataSeg.addEventListener('click', onDataSegClick);
+      el.dataSeg.addEventListener('keydown', onDataSegKeydown);
+    }
+    if (el.offlineBarStatus) el.offlineBarStatus.addEventListener('click', function () { setView('computer'); });
+    if (el.offlineBarSnap) {
+      /* 断机快照在 VPS 上，不依赖电脑；新窗口打开，不让 WebView 丢掉当前页 */
+      var snap = (C.CONFIG && C.CONFIG.SNAPSHOT_URL) || 'https://snap.example.com/38926ea39ccfe41bb848/';
+      el.offlineBarSnap.setAttribute('href', snap);
+      el.offlineBarSnap.setAttribute('target', '_blank');
+      el.offlineBarSnap.setAttribute('rel', 'noopener noreferrer');
+    }
+    /* #filesDot.hidden 变化 → 底栏「资料」小圆点同步（观察属性：pc-files.js 直接写 .hidden 也能触发） */
+    try {
+      if (global.MutationObserver && el.filesDot) {
+        new global.MutationObserver(function () { syncDataDot(); }).observe(el.filesDot, { attributes: true, attributeFilter: ['hidden'] });
+      }
+    } catch (e2) { /* 忽略 */ }
+    /* composer 高度变化（提示行 / 附件条 / 字号缩放）→ 重算 toast 底距 */
+    try {
+      if (global.ResizeObserver && el.composer) {
+        new global.ResizeObserver(function () { syncComposerVar(); }).observe(el.composer);
+      }
+    } catch (e3) { /* 忽略 */ }
+    global.addEventListener('resize', function () { syncComposerVar(); });
+    syncDataDot();
+    syncComposerVar();
+  }
+
+  /* 键盘弹起时底栏临时让位（UI-REF §6.4：M3 允许键盘覆盖 nav；尽力而为，WebView 真机行为需验证）
+   * 判据：visualViewport 高度差 > 150 且当前焦点在输入控件；无 visualViewport 时什么都不做。 */
+  function setupKeyboard() {
+    var vv = global.visualViewport;
+    if (!vv || !vv.addEventListener) return;
+    function apply() {
+      try {
+        var ae = document.activeElement;
+        var editing = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
+        var kb = (global.innerHeight || 0) - vv.height - (vv.offsetTop || 0);
+        var open = editing && kb > 150;
+        if (document.body) document.body.classList.toggle('kb-open', open);
+      } catch (e0) { /* 忽略 */ }
+    }
+    vv.addEventListener('resize', apply);
+    vv.addEventListener('scroll', apply);
+    document.addEventListener('focusin', function () { setTimeout(apply, 60); });
+    document.addEventListener('focusout', function () { setTimeout(apply, 60); });
+    apply();
   }
 
   /* =========================================================
@@ -4218,7 +4447,6 @@
     if (el.settingsBtn) el.settingsBtn.addEventListener('click', openSheet);
     var sessMenuBtn = $('sessMenuBtn');
     if (sessMenuBtn) sessMenuBtn.addEventListener('click', openHistorySheet);
-    if (el.modeSeg) el.modeSeg.addEventListener('click', onModeSegClick);
     if (el.input) {
       el.input.addEventListener('input', function () { autoGrow(); updateSendBtn(); quoteBarSync(); });
       el.input.addEventListener('keydown', onInputKeydown);
@@ -4262,6 +4490,7 @@
       global.addEventListener('pagehide', function () { keepalive(false); });
     } catch (e) { /* 忽略 */ }
     bindSheet();
+    bindShellNav();
   }
 
   function boot() {
@@ -4275,22 +4504,12 @@
     renderSheet();
     renderHistorySheet();
     bind();
+    setupKeyboard();
     C.on('conn', onConn);
     C.on('theme', function () { updateThemeUI(); });
-    S.view = 'chat';
-    C.state.view = 'chat';
-    if (el.chatView) el.chatView.hidden = false;
-    if (el.imageView) el.imageView.hidden = true;
-    if (el.tasksView) el.tasksView.hidden = true;
-    var bv0 = document.getElementById('briefView');
-    if (bv0) bv0.hidden = true;
-    var fv0 = document.getElementById('filesView');
-    if (fv0) fv0.hidden = true;
-    if (el.composer) el.composer.hidden = false;
-    if (document.body) {
-      document.body.classList.remove('view-image', 'view-tasks', 'view-brief', 'view-files');
-      document.body.classList.add('view-chat');
-    }
+    /* vc91：初始 view=chat；先清空 S.view 再走一遍 setView，统一应用显隐 / 底栏高亮 / 顶栏 / 离线横幅 */
+    S.view = '';
+    setView('chat');
     if (el.attachBar) el.attachBar.hidden = true;
     updateThemeUI();
     updateConnUI();

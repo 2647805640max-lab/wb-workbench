@@ -115,7 +115,7 @@
 
 **回归**：`_regress_all.py` 45 套 → 30 OK / 0 fail / **15 套活体未跑**（需 `--live`）。昨新增 `_test_memory_contract.py` 33/0 已登记；`_test_context_v1.py` 119/0 仍绿。manifest 累计 90 份（`state/manifest/`）。
 
-**Hermes cron（9 个，7 启用）**：RackNerd 工单(20m) · VPS 解封探测(30m) · 外文翻译队列(20m) · 因子体检(工作日 18:45) · RackNerd 带宽(2h) · 每日新闻详读(09:30) · GitHub 日榜(09:25)；暂停：福柯 OCR、本地日志审计。
+**Hermes cron（9 个，7 启用）**：<VPS_PROVIDER> 工单(20m) · VPS 解封探测(30m) · 外文翻译队列(20m) · 因子体检(工作日 18:45) · <VPS_PROVIDER> 带宽(2h) · 每日新闻详读(09:30) · GitHub 日榜(09:25)；暂停：福柯 OCR、本地日志审计。
 
 **Windows 计划任务**：`wb_api_guard`、`wb_mcp_guard`、`hermes_guard`、`wb_tunnel`、`wb_night_batch_20261211`、`pipeline`（全部 Ready）。
 

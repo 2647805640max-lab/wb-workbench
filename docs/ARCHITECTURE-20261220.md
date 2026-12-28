@@ -1,10 +1,14 @@
 # 私人工作台 · 前后端功能与架构总览（2026-12-20）
 
+> ⚠️ **历史快照，不是现状**（2026-12-28 注）：§9 的缺口清单已被后续多个版本部分修掉/变更。下结论前先查代码、`state/tasks.db`、`logs/` 与最新文档：`docs/FOUR-TIER-20261228.md`、`docs/PI-SELFCHECK-REVIEW-20261228.md`、`docs/PI-OPT-20261228.md`、`docs/COMFY-AUDIT-20261228.md`、`docs/UI-WHEELS-SURVEY-20261228.md`、`docs/PHONE-UI-20261228.md`；App 版本、通知轮询、离线队列、抽卡、收藏归档、存储授权等以 `docs/PI-SELFCHECK-REVIEW-20261228.md` 的逐条判定为准。
+>
 > **一句话**：手机 App 负责「随身输入 / 展示 / 本地数据」，PC 负责「算力 / 模型 / 工具 / 记忆」；手机用 App 内的 LocalServer 代理连到 PC 的 `wb_api`（Tailscale 优先、公网只读兜底）；文本对话走 **Pi Agent + 28 个工具**，图像走 **统一 FIFO 任务队列 + ComfyUI**。
 >
 > **基线（2026-12-20 21:45–21:50）**：`wb_files13_signed.apk`（`com.local.workbench`，versionCode 82，UI build `2026-12-19.1`，120,917,324 B，sha256 `E91F205D…132E921E`）；PC `wb_api.py` **v1.1.0 / protocol `agent-1.2`**；文本后端已切到 **Strata 引擎**（Qwen4-35B-A3B UD-IQ4_XS，128K，18102）。手机本轮未连接（`adb devices` 为空），手机侧为源码/APK 静态核对 + 历史真机记录；PC 侧为活体实测。
 
-*矢量版：[architecture-20261220.svg](architecture-20261220.svg)（可缩放/可编辑）。*
+![私人工作台总体架构](architecture-20261220.png)
+
+*矢量版：[architecture-20261220.svg](architecture-20261220.svg)（可缩放/可编辑）；渲染图：[architecture-20261220.png](architecture-20261220.png)。*
 
 ---
 
@@ -479,7 +483,7 @@
 | 后端主服务 | `wb_api.py`；`tasks.py`、`resmon.py`、`sessions.py`、`phone_outbox.py`、`pi_engine.py`、`agent.py`、`tools.py`、`wb_mcp_server.py`、`wb_mcp_http.py`、`wb_pubproxy.py`、`caps.py`、`witness.py` |
 | 配置 | `config.json`（服务/链接/模型/模式/agent） |
 | 运行态 | `state\`、`logs\`、`<SANDBOX>\` |
-| 架构图 | `docs/architecture-20261220.svg` |
+| 架构图 | `docs\architecture-20261220.png` / `.svg` |
 | 审查/优化文档 | `docs\APP-AUDIT-20261220.md`、`APP-OPTIMIZATION-PLAN-20261219.md`、`SPRINT1-APP-OPTIMIZATION-20261219.md`、`STAGE2-UI-SYNC-20261218.md` |
 | 图生成脚本 | `<TMP_DIR>\gen_arch_svg.py`、`<TMP_DIR>\render_arch_png.mjs` |
 

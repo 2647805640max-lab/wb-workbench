@@ -1835,6 +1835,8 @@
   }
 
   /* ---------------- 作品详情 ---------------- */
+  var detailSharing = {};   /* 作品 id -> true：分享创建请求进行中（防连点；失败恢复） */
+
   function openDetail(id) {
     var item = findItem(id);
     if (!item) return;
@@ -1863,6 +1865,7 @@
     if (it.cfg != null && it.cfg !== '') params.push('CFG ' + it.cfg);
     if (it.seed != null && it.seed !== '') params.push('种子 ' + it.seed);
     if (it.model) params.push(String(it.model));
+    var sharing = !!detailSharing[id];
     var h = '<div class="im-detail__sheet">'
       + '<header class="im-detail__head"><h2 class="im-detail__title">作品详情</h2><button type="button" class="im-iconbtn" id="imDClose" aria-label="关闭详情">' + icon('close') + '</button></header>'
       + '<div class="im-detail__scroll" id="imDScroll">'
@@ -1878,6 +1881,7 @@
       + '<div class="im-detail__acts">'
       + '<button type="button" class="im-btn im-fav' + (on ? ' is-on' : '') + '" id="imDFav" aria-pressed="' + (on ? 'true' : 'false') + '">' + starIcon() + '<span id="imDFavLabel">' + (on ? '已收藏' : '收藏') + '</span></button>'
       + '<button type="button" class="im-btn" id="imDRepro">' + icon('refresh') + '<span>复现</span></button>'
+      + '<button type="button" class="im-btn im-btn--share" id="imDShare" data-share-job="' + esc(id) + '"' + (sharing ? ' disabled aria-busy="true"' : '') + '>' + icon('share') + '<span id="imDShareLabel">' + (sharing ? '分享中…' : '分享') + '</span></button>'
       + '<button type="button" class="im-btn im-btn--primary" id="imDSave">' + icon('download') + '<span id="imDSaveLabel">保存到手机</span></button>'
       + '</div>'
       + '</div></div>';
@@ -1894,10 +1898,45 @@
         return;
       }
       if (node.id === 'imDRepro') { reproFromDetail(); return; }
+      if (node.id === 'imDShare') { shareFromDetail(); return; }
       if (node.id === 'imDSave') { saveToPhone(S.detail && S.detail.id); return; }
       if (node.id === 'imDBigBtn') { openLightbox(S.detail && S.detail.id); return; }
       node = node.parentNode;
     }
+  }
+
+  /* 分享作品：交给 pc-share.js（WBShare.createFromJob）走 /api/pc/share/create。
+     成功/失败由 WBShare toast；这里只做按钮忙碌态与失败恢复。 */
+  function paintDetailShareBtn(id, busy) {
+    var btn = byId('imDShare');
+    if (!btn || btn.getAttribute('data-share-job') !== String(id)) return;
+    btn.disabled = !!busy;
+    if (busy) btn.setAttribute('aria-busy', 'true'); else btn.removeAttribute('aria-busy');
+    var label = byId('imDShareLabel');
+    if (label) label.textContent = busy ? '分享中…' : '分享';
+  }
+  function shareFromDetail() {
+    if (!S.detail) return;
+    var id = String(S.detail.id == null ? '' : S.detail.id);
+    if (!id || detailSharing[id]) return;
+    if (!global.WBShare || typeof global.WBShare.createFromJob !== 'function') {
+      toast('分享功能不可用：需要新版 App', 'err');
+      return;
+    }
+    detailSharing[id] = true;
+    paintDetailShareBtn(id, true);
+    var p = null;
+    try { p = global.WBShare.createFromJob(id); } catch (e) { p = null; }
+    Promise.resolve(p).then(function (res) {
+      delete detailSharing[id];
+      paintDetailShareBtn(id, false);
+      if (!res) toast('分享失败：未知错误', 'err');
+      /* res.ok === false：WBShare 已经 toast 过错误；res.ok === true：WBShare 已 toast「已创建分享链接」 */
+    }, function (e) {
+      delete detailSharing[id];
+      paintDetailShareBtn(id, false);
+      toast('分享失败：' + ((e && e.message) || '未知错误'), 'err');
+    });
   }
 
   /* ---------------- 复现 ---------------- */

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""wbapi 后端修复审查（2026-12-20）的离线回归：不跑模型、不碰活服务。
+"""wb 后端修复审查（2026-12-20）的离线回归：不跑模型、不碰活服务。
 
 覆盖：
   · tools.classify_relevance 全宽泛词查询不再 NameError（原 matched_all 未定义）

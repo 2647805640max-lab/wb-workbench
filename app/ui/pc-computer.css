@@ -1,0 +1,229 @@
+/* vc91 电脑页（pc-computer.css）：一级主视图；只读状态页风格（一句结论 + 分组事实行），不堆图表/阴影。
+ * 颜色/字体只用 pcshell.css 变量；基础原子（pill/chip/bar/banner/skel/spark）复用 pc-monitor.css 的 .mon-* 类。
+ * 根节点 .comp-scroll 自己滚动（#computerRoot 占满 #computerView）；底部安全区由壳负责，这里只留 20px。 */
+#computerRoot { height: 100%; min-height: 0; }
+#computerView { overflow: hidden; }
+
+.comp-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 10px 14px calc(20px + env(safe-area-inset-bottom, 0px));
+  scrollbar-width: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.comp-scroll::-webkit-scrollbar { display: none; }
+.comp-scroll * { box-sizing: border-box; }
+.comp-scroll > * { flex: none; min-width: 0; }
+
+/* 可访问性：仅视觉隐藏的结构标题；离屏读屏可读 */
+.comp-sr {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+/* ---------- Hero：一句结论 + 8px 状态点 + 12px 小字 ---------- */
+.comp-hero { display: flex; flex-direction: column; gap: 5px; padding: 4px 2px 0; }
+.comp-hero__line { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.comp-hero__title {
+  margin: 0; color: var(--text-strong); font-size: 18px; font-weight: 650;
+  line-height: 1.38; letter-spacing: .005em; overflow-wrap: anywhere;
+}
+.comp-hero__sub {
+  margin: 0; padding-left: 17px; color: var(--text-secondary); font-size: 12px;
+  line-height: 1.55; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.comp-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+.comp-pdot { flex: none; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
+.comp-dot--hero { margin-top: 8px; box-shadow: 0 0 0 3px var(--surface-soft); }
+.comp-dot--ok, .comp-pdot--ok { background: var(--success); }
+.comp-dot--warn, .comp-pdot--warn { background: var(--warning); }
+.comp-dot--err, .comp-pdot--err { background: var(--danger); }
+.comp-dot--unknown, .comp-pdot--unknown { background: var(--text-muted); }
+
+/* 离线 CTA：在 Hero 下方直接给主按钮（accent 实底）；在线时隐藏 */
+.comp-offline {
+  display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 12px;
+  border-radius: 16px; border: 1px solid var(--border); background: var(--danger-soft);
+}
+.comp-offline[hidden], .comp-banner[hidden] { display: none !important; }
+.comp-offline .comp-note { margin: 0; }
+
+/* 唯一 aria-live 的状态条/横幅 */
+.comp-banner { overflow-wrap: anywhere; }
+
+/* ---------- 分组 ---------- */
+.comp-card {
+  display: flex; flex-direction: column; min-width: 0;
+  padding: 13px 14px 12px; border-radius: 18px;
+  border: 1px solid var(--border); background: var(--surface);
+}
+.comp-h2 {
+  display: flex; align-items: center; gap: 6px; margin: 0 0 8px;
+  color: var(--text-secondary); font-size: 12.5px; font-weight: 600;
+  line-height: 1.4; letter-spacing: .01em;
+}
+.comp-h2 .comp-ico { width: 15px; height: 15px; opacity: .85; }
+.comp-body { min-width: 0; }
+.comp-ico { width: 15px; height: 15px; flex: none; }
+.comp-note {
+  margin: 4px 0 0; color: var(--text-secondary); font-size: 12px; line-height: 1.55;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.comp-note.comp-indent { padding-left: 64px; }
+.comp-na { color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+.comp-empty {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0;
+  color: var(--text-secondary); font-size: 12.5px; line-height: 1.55;
+}
+.comp-empty--err { color: var(--text-strong); }
+.comp-body .mon-degraded { margin-bottom: 9px; }
+.comp-divider { height: 1px; margin: 11px 0 8px; background: var(--border); }
+
+/* 复用 Sheet 原子时在电脑页的口径：中性文字用 secondary（muted 只留未知/占位） */
+.comp-scroll .mon-chip { font-size: 11.5px; }
+.comp-scroll .mon-chip--neutral { color: var(--text-secondary); }
+.comp-scroll .mon-muted { color: var(--text-secondary); }
+.comp-scroll .mon-pill--unknown { color: var(--text-secondary); }
+.comp-scroll .mon-warnline { margin-top: 4px; font-size: 12px; line-height: 1.5; }
+
+/* ---------- 实时状态：2 列指标（模式/GPU/RAM/队列）+ 服务/QIS 事实行 ---------- */
+.comp-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.comp-metric {
+  display: flex; flex-direction: column; gap: 1px; min-width: 0;
+  padding: 10px 11px 10px; border-radius: 12px; background: var(--surface-soft);
+}
+.comp-metric__head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 18px; }
+.comp-metric__name {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0;
+  color: var(--text-secondary); font-size: 11.5px; font-weight: 500; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.comp-metric__name .comp-ico { width: 13px; height: 13px; opacity: .8; }
+.comp-metric__side { flex: none; color: var(--text-strong); font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.comp-metric__value {
+  margin-top: 3px; color: var(--text-strong); font-size: 14.5px; font-weight: 650;
+  line-height: 1.35; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.comp-metric__sub {
+  color: var(--text-secondary); font-size: 11.5px; line-height: 1.5;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.comp-metric .mon-bar { flex: none; height: 6px; margin: 6px 0 5px; }
+.comp-line { display: flex; align-items: flex-start; gap: 10px; padding: 5px 0; font-size: 12.5px; line-height: 1.5; }
+.comp-line__k { flex: none; min-width: 54px; color: var(--text-secondary); font-weight: 500; }
+.comp-line__v { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.comp-line__sub { color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* ---------- 链路：事实行 + 全页唯一一条 44px 往返 sparkline（cyan 线） ---------- */
+.comp-rows { display: flex; flex-direction: column; gap: 6px; }
+.comp-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; line-height: 1.5; }
+.comp-row__k { flex: none; color: var(--text-secondary); }
+.comp-row__v {
+  min-width: 0; color: var(--text-strong); font-weight: 600; text-align: right;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.comp-row__v--mono { font-family: var(--font-mono); font-size: 12px; font-weight: 500; }
+.comp-spark { margin: 10px 0 2px; }
+.comp-spark .mon-spark { display: block; width: 100%; height: 44px; margin: 0; }
+.comp-spark .mon-spark__line { stroke: var(--cyan); }
+.comp-spark-none {
+  margin: 10px 0 2px; padding: 12px 0; color: var(--text-secondary);
+  font-size: 12px; line-height: 1.5; border-top: 1px dashed var(--border);
+}
+
+/* ---------- 主备入口：只读信息行 ---------- */
+.comp-entries { display: flex; flex-direction: column; gap: 8px; }
+.comp-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 28px; min-width: 0; }
+.comp-entry__url {
+  min-width: 0; color: var(--text-strong); font-family: var(--font-mono);
+  font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere;
+}
+
+/* ---------- VPS 外部探针：overall 一行 + 每路一行（名称/点/状态词/延迟/最近成功） ---------- */
+.comp-probe__overall { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.comp-probe__overall-text { color: var(--text-strong); font-size: 16px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
+.comp-probe__list { display: flex; flex-direction: column; margin: 10px 0 0; padding: 0; list-style: none; }
+.comp-probe { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.comp-probe:first-child { margin-top: 8px; }
+.comp-probe__row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.comp-probe__name { min-width: 0; color: var(--text-strong); font-size: 13px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.comp-probe__state { flex: none; margin-left: auto; font-size: 12px; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.comp-probe__state--ok { color: var(--success); }
+.comp-probe__state--warn { color: var(--warning); }
+.comp-probe__state--err { color: var(--danger); }
+.comp-probe__state--unknown { color: var(--text-secondary); }
+.comp-probe__meta {
+  margin-top: 3px; color: var(--text-secondary); font-size: 12px; line-height: 1.5;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.comp-probe__fail {
+  display: flex; align-items: flex-start; gap: 5px; margin-top: 5px;
+  color: var(--danger); font-size: 12px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere;
+}
+.comp-probe__fail .comp-ico { width: 13px; height: 13px; margin-top: 2px; }
+.comp-probe__time { margin-top: 10px; }
+.comp-inlinebanner { margin-bottom: 9px; padding: 7px 10px; border-radius: 10px; font-size: 12px; line-height: 1.5; }
+.comp-history {
+  display: flex; flex-direction: column; gap: 4px; margin-top: 10px; padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+.comp-history__h { color: var(--text-secondary); font-size: 12px; font-weight: 600; line-height: 1.4; }
+.comp-history__row { display: flex; gap: 8px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+.comp-history__time { flex: none; font-variant-numeric: tabular-nums; }
+.comp-history__body { min-width: 0; overflow-wrap: anywhere; }
+
+/* ---------- 断机只读快照 ---------- */
+.comp-snap__desc { margin: 0 0 10px; color: var(--text-secondary); font-size: 12.5px; line-height: 1.55; }
+.comp-snap__btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.comp-snap__btns .comp-btn { flex: 1 1 132px; }
+
+/* ---------- 按钮：触控目标 ≥48px（≥44 的契约下限） ---------- */
+.comp-btn {
+  -webkit-appearance: none; appearance: none; display: inline-flex; align-items: center; justify-content: center;
+  gap: 6px; min-height: 48px; min-width: 44px; padding: 0 14px; border-radius: 12px;
+  border: 1px solid var(--border-strong); background: transparent; color: var(--text);
+  font: inherit; font-size: 13px; font-weight: 600; line-height: 1.3; text-align: center;
+  text-decoration: none; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.comp-btn:active { background: var(--surface-hover); }
+.comp-btn--primary { border-color: transparent; background: var(--accent); color: var(--on-accent, #06231e); }
+.comp-btn--primary:active { background: var(--accent-strong, var(--accent)); }
+.comp-btn--block { display: flex; width: 100%; }
+.comp-btn .comp-ico { width: 16px; height: 16px; }
+.comp-btn[disabled] { opacity: .55; }
+
+/* ---------- 页脚 ---------- */
+.comp-foot { display: flex; flex-direction: column; gap: 9px; padding: 4px 0 2px; }
+.comp-foot__note { color: var(--text-secondary); font-size: 11.5px; line-height: 1.5; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.comp-foot__btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.comp-foot__btns .comp-btn { flex: 1 1 auto; min-width: 0; }
+.comp-foot__btns #compRefresh { flex: 0 0 auto; min-width: 96px; }
+
+/* ---------- 骨架（仅首次加载/尚无该源数据时；复用 .mon-skel 的视觉语言） ---------- */
+.comp-skel-lines { display: flex; flex-direction: column; gap: 10px; }
+.comp-skel-line, .comp-scroll .mon-skel {
+  display: block; border-radius: 8px;
+  background: linear-gradient(90deg, var(--surface-soft), var(--surface-hover), var(--surface-soft));
+  background-size: 200% 100%;
+  animation: comp-shimmer 1.2s linear infinite;
+}
+.comp-skel-line { height: 14px; }
+.comp-skel-line:nth-child(2) { width: 82%; }
+.comp-skel-line:nth-child(3) { width: 64%; }
+.comp-scroll .mon-skel { height: 62px; border-radius: 12px; }
+@keyframes comp-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+@media (max-width: 329px) {
+  .comp-grid2 { grid-template-columns: 1fr; }
+  .comp-hero__title { font-size: 17px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .comp-skel-line, .comp-scroll .mon-skel { animation: none; }
+}

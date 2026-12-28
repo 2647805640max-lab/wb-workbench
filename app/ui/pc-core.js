@@ -10,8 +10,18 @@
   'use strict';
 
   var C = (global.WBPC = {});
-  C.VERSION = '0.0.6';
-  global.WB_UI_BUILD = '2026-12-28.4';   /* Sprint1：顶栏瘦身 / 任务页折叠+分页 / 历史时间戳 / 代码复制 / 大图 / 自检 */
+  C.VERSION = '0.0.10';
+  global.WB_UI_BUILD = '2026-12-29.2';   /* vc90 UI（底部 5 栏导航/资料子标签/电脑独立页/离线横幅）+ vc91 安全收口（去内嵌 token、明文仅限回环） */
+
+  /* 只读常量（契约 §3.2）：公网状态 / VPS 探针 / 断机快照（不依赖电脑） */
+  C.CONFIG = {
+    STATUS_URL: 'https://example.com/status.json',
+    STATUS_PAGE: 'https://example.com/status',
+    VPS_STATUS_URL: 'https://snap.example.com/38926ea39ccfe41bb848/status.json',
+    SNAPSHOT_URL: 'https://snap.example.com/38926ea39ccfe41bb848/',
+    BACKUP_URL: 'https://backup.example.com',
+    SNAP_SLUG: '38926ea39ccfe41bb848'
+  };
 
   /* ---------------- 事件总线 ---------------- */
   var handlers = {};
@@ -34,7 +44,7 @@
   /* conn: 'checking' 正在握手 | 'ok' 握手成功 | 'fail' 握手失败
      hs: 握手成功响应（modelName / mode / rttMs …）
      err: 失败原因（中文）
-     view: 'chat' | 'image'
+     view: 'chat' | 'image' | 'tasks' | 'brief' | 'files' | 'share' | 'computer' | 'localimg'
      busy: 对话是否正在流式生成（由 pc-chat.js 维护） */
   C.state = {
     conn: 'checking',
@@ -117,6 +127,15 @@
     return err;
   }
 
+  /* 非 2xx 错误体 → {message, code}（request 与 sse 共用）。
+     PC 后端统一：{ok:false,error:"E_SHARE",message:"人话原因"} → e.message=人话原因、e.code=E_SHARE；
+     只返回 error（旧接口的中文说明，或缺少 message）时 message 回退到 error；非 E_* / 缺 code 时回退 HTTP<status>。 */
+  function httpErrInfo(j, status) {
+    var human = (j && (j.message || j.error)) || ('HTTP ' + status);
+    var code = (j && (j.code || (typeof j.error === 'string' && /^E_[A-Z0-9_]+$/.test(j.error) ? j.error : ''))) || ('HTTP' + status);
+    return { message: human, code: code };
+  }
+
   /* GET/POST JSON。path 以 / 开头（如 '/api/pc/config'）。超时默认 20s。 */
   function request(method, path, body, opt) {
     opt = opt || {};
@@ -136,8 +155,7 @@
         var j = null;
         try { j = JSON.parse(t); } catch (e) { j = null; }
         if (!r.ok) {
-          var msg = (j && (j.error || j.message)) || ('HTTP ' + r.status);
-          throw wrapErr({ message: msg, code: (j && j.code) || ('HTTP' + r.status) });
+          throw wrapErr(httpErrInfo(j, r.status));
         }
         if (j == null) throw wrapErr({ message: '本机返回格式异常' });
         return j;
@@ -161,7 +179,7 @@
         return r.text().then(function (t) {
           var j = null;
           try { j = JSON.parse(t); } catch (e) { /* 忽略 */ }
-          throw wrapErr({ message: (j && (j.error || j.message)) || ('HTTP ' + r.status), code: (j && j.code) || ('HTTP' + r.status) });
+          throw wrapErr(httpErrInfo(j, r.status));
         });
       }
       if (!r.body || !r.body.getReader) {
@@ -327,17 +345,6 @@
     return next;
   };
   C.applyTheme(C.theme());
-
-  /* ---------------- 顶栏时钟（2026-12-18） ---------------- */
-  function tickClock() {
-    var el = document.getElementById('topClock');
-    if (!el) return;
-    var d = new Date();
-    var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
-    el.textContent = (d.getMonth() + 1) + '-' + d.getDate() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
-  }
-  tickClock();
-  try { setInterval(tickClock, 15000); } catch (e) { /* 忽略 */ }
 
   /* ---------------- 会话 / 可见性 ---------------- */
   /* 页面重新可见：还没握手成功就立刻再握一次；已经成功且超过 20 秒没握过就静默刷新一次。 */

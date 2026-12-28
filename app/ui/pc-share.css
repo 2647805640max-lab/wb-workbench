@@ -1,0 +1,259 @@
+/* 私人工作台 0.0.10 · 资料 → 分享页（pc-share.css） vc91 / ui-data
+   按 docs/UI-REF-20261229.md 落地：
+   - 一组「Inset grouped」列表：一个圆角分组容器（--surface + --border，无阴影），
+     行间 1px 分隔线从文字左缘缩进；行高 ≥72（多行）；不用卡片套卡片。
+   - 行内「一行一事实」：文件名 + 状态词 / 大小·下载次数·剩余时间；
+     状态 chip 文字 + 颜色双编码（::before 圆点）；gone 行灰态且不可点。
+   - 副信息 / 12px 小字一律 --text-secondary（--text-muted 实测对比度不足）。
+   - 可点区 ≥48px（按钮 / 刷新 / 重试 / 降级输入框）。
+   同时包含：文件卡「分享」按钮与生图详情「分享」按钮的少量样式（x 文件里只加按钮）。 */
+
+#shareRoot { height: 100%; min-height: 0; }
+
+.shr-page {
+  height: 100%; min-height: 0;
+  overflow-y: auto; -webkit-overflow-scrolling: touch;
+  padding: 2px 16px 20px;
+  color: var(--text, #e8eefc);
+  font-size: 13.5px; line-height: 1.55;
+  scrollbar-width: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.shr-page::-webkit-scrollbar { display: none; }
+.shr-page, .shr-page *, .shr-page *::before, .shr-page *::after { box-sizing: border-box; }
+
+.shr-sr {
+  position: absolute; width: 1px; height: 1px;
+  margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+/* ---------- 页头 ---------- */
+.shr-head { display: flex; align-items: center; gap: 10px; padding: 4px 0 12px; }
+.shr-head__txt { flex: 1 1 auto; min-width: 0; }
+.shr-head__title {
+  margin: 0; font-size: 17px; line-height: 1.35; font-weight: 700;
+  color: var(--text-strong, var(--text, #f5f7fa)); letter-spacing: .01em;
+}
+.shr-head__sub { margin: 3px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-secondary, #9da4ae); }
+
+.shr-refresh {
+  flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 48px; min-width: 48px; padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, .14));
+  background: var(--surface, rgba(255, 255, 255, .04));
+  color: var(--text-secondary, #9da4ae);
+  font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1;
+  cursor: pointer;
+}
+.shr-refresh:active { background: var(--surface-hover, rgba(255, 255, 255, .08)); }
+.shr-refresh:disabled { opacity: .7; cursor: default; }
+.shr-refresh .icon, .shr-refresh__icon { width: 15px; height: 15px; }
+.shr-refresh.is-busy .shr-refresh__icon { animation: shr-spin .9s linear infinite; }
+.shr-refresh:focus-visible, .shr-btn:focus-visible {
+  outline: 2px solid var(--accent, #2dd4bf); outline-offset: 2px;
+}
+
+@keyframes shr-spin { to { transform: rotate(360deg); } }
+
+/* ---------- 错误 / 降级条（页头下方；失败必须留可见状态 + 重试） ---------- */
+.shr-err {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 0 10px; padding: 0 4px 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(238, 123, 132, .34);
+  background: var(--danger-soft, rgba(238, 123, 132, .1));
+  color: var(--text, #e8eefc);
+  font-size: 12.5px; line-height: 1.5;
+}
+.shr-err[hidden] { display: none; }
+.shr-err--warn {
+  border-color: rgba(217, 168, 86, .34);
+  background: var(--warning-soft, rgba(217, 168, 86, .1));
+}
+.shr-err__icon { flex: none; width: 16px; height: 16px; color: var(--danger, #ee7b84); }
+.shr-err--warn .shr-err__icon { color: var(--warning, #d9a856); }
+.shr-err__msg { flex: 1 1 auto; min-width: 0; padding: 10px 0; overflow-wrap: anywhere; }
+
+/* ---------- 分组列表（Inset grouped，无阴影） ---------- */
+.shr-list { display: flex; flex-direction: column; gap: 10px; }
+.shr-group {
+  background: var(--surface, rgba(255, 255, 255, .04));
+  border: 1px solid var(--border, rgba(255, 255, 255, .08));
+  border-radius: var(--r-md, 16px);
+  overflow: hidden;
+}
+.shr-row { position: relative; min-width: 0; padding: 12px 16px 10px; }
+.shr-row + .shr-row { border-top: 1px solid var(--border, rgba(255, 255, 255, .08)); }
+.shr-row__top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.shr-name {
+  flex: 1 1 auto; min-width: 0; margin: 0;
+  font-size: 14px; line-height: 1.45; font-weight: 600;
+  color: var(--text-strong, var(--text, #f5f7fa));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* gone 行：名称/信息降为次级色，可点的只剩「吊销」；复制/打开被禁用不接收点击 */
+.shr-row--gone .shr-name { color: var(--text-secondary, #9da4ae); font-weight: 500; }
+.shr-row--gone .shr-meta { color: var(--text-secondary, #9da4ae); opacity: .82; }
+
+/* 状态 chip：文字 + 颜色（文字始终可见，不只靠颜色） */
+.shr-chip {
+  flex: 0 0 auto;
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 22px; padding: 0 9px;
+  border-radius: 999px; border: 1px solid transparent;
+  font-size: 11px; font-weight: 700; line-height: 1; white-space: nowrap;
+  letter-spacing: .02em;
+}
+.shr-chip::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.shr-chip--ok {
+  color: var(--success, #4fd1a5);
+  background: var(--success-soft, rgba(79, 209, 165, .12));
+  border-color: rgba(79, 209, 165, .28);
+}
+.shr-chip--warn {
+  color: var(--warning, #d9a856);
+  background: var(--warning-soft, rgba(217, 168, 86, .1));
+  border-color: rgba(217, 168, 86, .28);
+}
+.shr-chip--muted {
+  color: var(--text-secondary, #9da4ae);
+  background: var(--surface-hover, rgba(255, 255, 255, .06));
+  border-color: var(--border, rgba(255, 255, 255, .08));
+}
+/* 浅色主题：--success/--warning token 在浅底上 <4.5，换成同色系更深的值 */
+:root[data-theme="light"] .shr-chip--ok { color: #0a6b4c; border-color: rgba(15, 138, 98, .32); }
+:root[data-theme="light"] .shr-chip--warn { color: #7a5209; border-color: rgba(150, 102, 15, .32); }
+
+/* 二级信息：12px，--text-secondary（对比度达标） */
+.shr-meta {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: 2px 10px; margin-top: 6px;
+  font-size: 12px; line-height: 1.6;
+  color: var(--text-secondary, #9da4ae);
+  font-variant-numeric: tabular-nums;
+}
+.shr-meta__i { white-space: nowrap; }
+.shr-meta__i--warn { color: var(--warning, #d9a856); }
+
+/* 复制失败的降级：只读输入框，长按 / 点选复制 */
+.shr-linkrow { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 8px; }
+.shr-linkbox {
+  flex: 1 1 auto; min-width: 0; height: 48px; padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, .14));
+  background: var(--field-bg, rgba(0, 0, 0, .25));
+  color: var(--text, #e8eefc);
+  font-family: var(--font-mono, "SFMono-Regular", Menlo, Consolas, monospace);
+  font-size: 12px;
+  -webkit-user-select: text; user-select: text;
+}
+.shr-linkbox:focus { outline: 2px solid var(--accent, #2dd4bf); outline-offset: 1px; }
+.shr-linkrow__hint { flex: 0 0 auto; font-size: 12px; color: var(--text-secondary, #9da4ae); white-space: nowrap; }
+
+/* ---------- 操作按钮（≥48px 可点区） ---------- */
+.shr-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+
+.shr-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 48px; min-width: 48px; padding: 0 15px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, .14));
+  background: transparent;
+  color: var(--text, #e8eefc);
+  font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1;
+  text-decoration: none; white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none; user-select: none;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.shr-btn:active { background: var(--surface-hover, rgba(255, 255, 255, .08)); }
+.shr-btn:disabled, .shr-btn[aria-disabled="true"] { opacity: .42; cursor: default; pointer-events: none; }
+.shr-btn .icon, .shr-btn__icon { width: 14px; height: 14px; }
+
+/* 主操作：同色系填充 + 强调边框，文字用 text-strong（暗/亮主题都 ≥4.5） */
+.shr-btn--copy {
+  color: var(--text-strong, var(--text, #f5f7fa));
+  border-color: var(--accent-line, rgba(45, 212, 191, .36));
+  background: var(--accent-soft, rgba(45, 212, 191, .12));
+}
+.shr-btn--copy.is-done {
+  border-color: rgba(79, 209, 165, .44);
+  background: var(--success-soft, rgba(79, 209, 165, .12));
+}
+.shr-btn--open { color: var(--text, #e8eefc); }
+.shr-btn--open .icon { opacity: .75; }
+
+.shr-btn--revoke { margin-left: auto; color: var(--text-secondary, #9da4ae); }
+.shr-btn--danger {
+  margin-left: auto;
+  color: var(--on-danger, #fff);
+  background: var(--danger, #ee7b84);
+  border-color: transparent;
+}
+.shr-btn--danger:active { background: var(--danger, #ee7b84); filter: brightness(.92); }
+.shr-btn--cancel { color: var(--text-secondary, #9da4ae); }
+.shr-btn--retry { flex: none; padding: 0 14px; font-size: 12.5px; }
+
+/* ---------- 空态 ---------- */
+.shr-empty {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  padding: 48px 20px 36px;
+  color: var(--text-secondary, #9da4ae);
+}
+.shr-empty__icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 56px; height: 56px; margin-bottom: 12px;
+  border-radius: 18px;
+  background: var(--accent-soft, rgba(45, 212, 191, .12));
+  color: var(--accent, #2dd4bf);
+}
+.shr-empty__icon .icon { width: 26px; height: 26px; }
+.shr-empty__t { margin: 0; font-size: 15px; font-weight: 600; color: var(--text-strong, var(--text, #f5f7fa)); }
+.shr-empty__d { margin: 6px 0 0; max-width: 264px; font-size: 12.5px; line-height: 1.7; color: var(--text-secondary, #9da4ae); }
+
+/* ---------- 首屏骨架（3 行；只在 prefers-reduced-motion: no-preference 时呼吸） ---------- */
+.shr-skel {
+  background: var(--surface, rgba(255, 255, 255, .04));
+  border: 1px solid var(--border, rgba(255, 255, 255, .08));
+  border-radius: var(--r-md, 16px);
+  overflow: hidden;
+}
+.shr-skel__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px 16px; min-height: 96px; }
+.shr-skel__row + .shr-skel__row { border-top: 1px solid var(--border, rgba(255, 255, 255, .08)); }
+.shr-skel__bar { display: block; border-radius: 8px; background: var(--surface-hover, rgba(255, 255, 255, .08)); }
+.shr-skel__bar--name { flex: 1 1 45%; height: 14px; }
+.shr-skel__bar--chip { flex: 0 0 46px; height: 20px; border-radius: 999px; }
+.shr-skel__bar--meta { flex: 1 1 62%; height: 10px; margin-top: 4px; }
+.shr-skel__bar--acts { flex: 0 0 64%; height: 36px; border-radius: 999px; margin-top: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .shr-skel__bar { animation: shr-pulse 1.4s ease-in-out infinite; }
+}
+@keyframes shr-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) {
+  .shr-refresh.is-busy .shr-refresh__icon { animation: none; }
+  .shr-btn { transition: none; }
+}
+
+@media (max-width: 360px) {
+  .shr-page { padding-left: 12px; padding-right: 12px; }
+  .shr-row { padding-left: 14px; padding-right: 14px; }
+  .shr-btn { padding: 0 12px; font-size: 12.5px; }
+}
+
+/* ---------- 文件卡上的「分享」（pc-files.js 只加按钮 + 事件委托 data-share-outbox） ---------- */
+#filesRoot .fl-actions { flex-wrap: wrap; align-items: center; }
+#filesRoot .fl-actions .fl-act { min-height: 48px; padding-left: 16px; padding-right: 16px; }   /* 与分享页一致的可点区 */
+#filesRoot .fl-act--share {
+  color: var(--text-strong, var(--text, #e8eefc));
+  border-color: var(--accent-line, rgba(45, 212, 191, .36));
+  background: var(--accent-soft, rgba(45, 212, 191, .12));
+}
+#filesRoot .fl-act--share:disabled { opacity: .55; }
+
+/* ---------- 生图详情「分享」（复用 .im-btn；只补可点区/禁用态） ---------- */
+.im-detail__acts .im-btn { min-height: 48px; }
+.im-detail__acts .im-btn--share:disabled { opacity: .55; }

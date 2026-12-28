@@ -346,28 +346,95 @@ def _slots_char_count(slots):
     return sum(len(str(e.get("text") or "")) + 8 for k in SLOTS for e in (slots.get(k) or []))
 
 
+def _summary_limit(default=3500):
+    try:
+        import context_config as cc
+        return int((cc.load().get("compression") or {}).get("summary_max_chars") or default)
+    except Exception:
+        return default
+
+
+def _slots_hash(slots):
+    return __import__("hashlib").sha1(
+        json.dumps(slots, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+# 低优先级优先丢：user_requests → tool_conclusions → done_artifacts → open_issues →
+# goal_acceptance → key_numbers → hard_constraints（永不丢）
+_FIT_ORDER = ["user_requests", "tool_conclusions", "done_artifacts", "open_issues",
+              "goal_acceptance", "key_numbers", "hard_constraints"]
+
+
+def _fit_doc(doc, mc, dropped=None, truncated=False):
+    """就地按「渲染后的 md 长度（含 source_hash）」淘汰低优先级槽位；hard_constraints 永不丢。
+
+    ★ 2026-12-28 根因修复（第二层）：
+      12-23 的修复把口径改成渲染后 md 长度，但顺序错了 —— 先
+      `doc["size"]["rendered_chars"] = len(render_md(doc))`（handoff_store 旧 399 行），
+      下一行才写 `doc["source_hash"]`（旧 400 行）。而 source_hash 会出现在 render_md 的
+      HTML 注释头里（旧 412-413 行），正好 16 个字符。于是真实 md 永远比量出来的长 16：
+      12-24 01:17 任务 fcffee5eb448 实测 4006 > 4000、12-25 01:54 任务 0938fb23acd0
+      实测 4010 > 4000（现场 doc 3e7e4a72617c-r1：size.rendered_chars=3994，真实 md=4010）。
+      现在 hash 在循环内每次一起算、一起量；最终 size.rendered_chars 与真实 len(render_md) 相等。
+    ★ legacy_text（旧版摘要，≤1200 字）不参与挤占：先摘掉它再裁槽位，放回后由
+      _render_md_limit 按剩余预算动态截/舍，绝不因为它去丢槽位或让 md 超限。
+    ★ 只剩 hard_constraints 仍超限：不切正文、不丢条目，置 size.hard_overflow=True，
+      由 wb_api 明确报 WAITING_REVIEW（不再静默）。
+    """
+    dropped = dropped if dropped is not None else doc.setdefault("dropped_by_slot", {})
+    size = doc.setdefault("size", {})
+    slots = doc["slots"]
+    # 单条过长：按结构边界裁（不是 char slice）；hard_constraints 也按 420 字/条封顶。
+    for k in SLOTS:
+        for e in slots.get(k) or []:
+            t = str(e.get("text") or "")
+            if len(t) > 420:
+                e["text"] = structure_aware_trim(t, 420)
+    legacy = doc.pop("legacy_text", None)
+
+    def _refresh():
+        doc["source_hash"] = _slots_hash(slots)
+        size["slots_chars"] = _slots_char_count(slots)
+        size["slot_counts"] = {k: len(slots.get(k) or []) for k in SLOTS}
+        doc["truncated"] = bool(truncated or dropped)
+
+    _refresh()
+    rendered = len(_render_md_limit(doc, mc))
+    while rendered > mc:
+        victim = None
+        for k in _FIT_ORDER:
+            if k == "hard_constraints":
+                continue
+            if slots.get(k):
+                victim = k
+                break
+        if not victim:
+            break
+        slots[victim].pop()              # 丢最后一条（最旧）
+        dropped[victim] = dropped.get(victim, 0) + 1
+        _refresh()
+        rendered = len(_render_md_limit(doc, mc))
+    if legacy is not None:
+        doc["legacy_text"] = legacy
+        # 放回旧版摘要后由 render 动态截/舍；槽位本身仍超限时（硬约束病态超长）继续如实记录。
+        rendered = len(_render_md_limit(doc, mc))
+    size["rendered_chars"] = rendered
+    size["limit_chars"] = int(mc)
+    size["hard_overflow"] = bool(rendered > mc)
+    if rendered > mc:
+        size["over_by"] = rendered - mc
+        doc["truncated"] = True
+    else:
+        size.pop("over_by", None)
+    return rendered, bool(rendered > mc)
+
+
 def make_doc(sid, round_no, slots, max_chars=None, ctx=0, prev_round=None,
              source="rule-handoff-v1", truncated=False, extra=None):
     """把槽位包成 schema v1.0 的 doc；超 max_chars 时按**低优先级槽位**淘汰，不切字符串。"""
-    try:
-        import context_config as cc
-        mc = max_chars or int((cc.load().get("compression") or {}).get("summary_max_chars") or 3500)
-    except Exception:
-        mc = max_chars or 3500
+    mc = max_chars or _summary_limit()
     slots = normalize_slots(slots)
-    # 低优先级优先丢：user_requests → tool_conclusions → done_artifacts → open_issues →
-    # goal_acceptance → key_numbers → hard_constraints（永不丢）
-    order = ["user_requests", "tool_conclusions", "done_artifacts", "open_issues",
-             "goal_acceptance", "key_numbers", "hard_constraints"]
     dropped = {}
-    # 单条过长：按结构边界裁（不是 char slice）
-    for k in SLOTS:
-        for e in slots[k]:
-            if len(e.get("text") or "") > 420:
-                e["text"] = structure_aware_trim(e["text"], 420)
-    # 2026-12-23 根因修复：上限口径改成「渲染后的 md 长度」（与 wb_api 的 inflated 闸门同一把尺）。
-    # 旧实现按 _slots_char_count 量槽位正文 → 渲染头/front-matter/节标题/指针约 +400 字不在账上，
-    # 贴近上限必超闸门（实测 slots 3316 → md 3725 > 3500 → WAITING_REVIEW 死锁）。
     doc = {"schema_version": "1.0", "sid": str(sid or ""), "round": int(round_no or 0),
            "updated_at": _now_iso(), "source": source,
            "version": int(round_no or 0) + 1, "state": "active",
@@ -376,57 +443,72 @@ def make_doc(sid, round_no, slots, max_chars=None, ctx=0, prev_round=None,
            "slots": slots,
            "size": {"slots_chars": 0, "rendered_chars": 0, "slot_counts": {}},
            "truncated": bool(truncated), "dropped_by_slot": dropped}
-
-    def _refit():
-        doc["size"]["slots_chars"] = _slots_char_count(doc["slots"])
-        doc["size"]["slot_counts"] = {k: len(doc["slots"][k]) for k in SLOTS}
-        doc["truncated"] = bool(truncated or dropped)
-
-    _refit()
-    while len(render_md(doc)) > mc:
-        victim = None
-        for k in order:
-            if k == "hard_constraints":
-                continue
-            if doc["slots"].get(k):
-                victim = k
-                break
-        if not victim:
-            break
-        doc["slots"][victim].pop()              # 丢最后一条（最旧）
-        dropped[victim] = dropped.get(victim, 0) + 1
-        _refit()
-    doc["size"]["rendered_chars"] = len(render_md(doc))
-    doc["source_hash"] = __import__("hashlib").sha1(
-        json.dumps(doc["slots"], ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    _fit_doc(doc, mc, dropped=dropped, truncated=truncated)
     if extra:
         doc.update(extra)
+        # extra 可能改 legacy_text 等参与渲染的字段 → 以最终渲染长度为准重算（并如实标记超限）。
+        try:
+            _r = len(render_md(doc))
+            doc.setdefault("size", {})["rendered_chars"] = _r
+            doc["size"]["hard_overflow"] = bool(_r > mc)
+            if _r > mc:
+                doc["size"]["over_by"] = _r - mc
+                doc["truncated"] = True
+        except Exception:
+            pass
     return doc
 
 
-def render_md(doc):
-    """结构化槽位 → 人读/RAG 的 markdown（每次重写，不追加旧摘要）。"""
+def _render_md_limit(doc, limit):
+    """render_md 的带预算版本：legacy_text 只吃剩余预算（放不下就整段不进 md）。"""
     d = doc or {}
     slots = normalize_slots(d.get("slots") or {})
     head = ["# 接力·结构化 handoff · %s r%s" % (d.get("sid") or "-", d.get("round", 0)),
             "<!-- schema handoff.json v1.0 · %s · source=%s · hash=%s -->" % (
                 d.get("updated_at") or "", d.get("source") or "", d.get("source_hash") or "")]
-    out = list(head)
-    if d.get("legacy_text"):
-        out.append("\n## 旧版摘要（只读兼容）\n" + str(d["legacy_text"])[:1200])
+    blocks = []
     for k in SLOTS:
         arr = slots.get(k) or []
         if not arr:
             continue
-        out.append("\n## " + SLOT_LABELS[k])
+        blk = ["\n## " + SLOT_LABELS[k]]
         for e in arr:
             t = str(e.get("text") or "").strip()
             ptr = e.get("pointer") or {}
             if isinstance(ptr, dict) and ptr.get("file"):
                 t += "  `%s`" % ptr.get("file")
-            out.append("- " + t.replace("\n", " "))
-    out.append("\n<!-- /handoff · 合并重写于 %s -->" % (d.get("updated_at") or ""))
+            blk.append("- " + t.replace("\n", " "))
+        blocks.append("\n".join(blk))
+    tail = "\n<!-- /handoff · 合并重写于 %s -->" % (d.get("updated_at") or "")
+    legacy = d.get("legacy_text")
+    if legacy:
+        # 2026-12-28：旧版摘要曾固定最多 1200 字且在 make_doc 量完长度之后才由 wb_api 注入
+        # （wb_api.py:3906-3908），启用 include_legacy_rule_handoff → 必超闸门。
+        # 现在它只能用「槽位渲染完后的剩余预算」，连标题/截断标记一起算；不够就整段不进 md。
+        base_len = len("\n".join(head + blocks + [tail])) + 1
+        pfx = "\n## 旧版摘要（只读兼容）\n"
+        room = int(limit) - base_len - len(pfx) - 60
+        leg = str(legacy)
+        if room >= 120:
+            show = leg[:min(1200, room)]
+            mark = ""
+            if len(show) < len(leg):
+                mark = "\n…（旧版摘要按预算只保留前 %d/%d 字）" % (len(show), len(leg))
+            blocks.append(pfx + show + mark)
+    out = head + blocks + [tail]
     return "\n".join(out) + "\n"
+
+
+def render_md(doc):
+    """结构化槽位 → 人读/RAG 的 markdown（每次重写，不追加旧摘要）。"""
+    lim = _summary_limit()
+    try:
+        _dl = int(((doc or {}).get("size") or {}).get("limit_chars") or 0)
+        if _dl > 0:
+            lim = min(lim, _dl)   # 生成时按更小上限裁过 → 旧版摘要不能借后来调大的配置再长回去
+    except Exception:
+        pass
+    return _render_md_limit(doc, lim)
 
 
 def _fm(doc):
@@ -489,6 +571,27 @@ def save(sid, round_no, summary, ctx=0, tags=None, rebuild=True, slots=None,
         _clean, _rej = _mc.gate_handoff_slots(doc.get("slots") or {}, sid=sid, round_no=round_no)
         doc["slots"] = _clean
         doc["contract"] = {"version": _mc.CONTRACT_VERSION, "rejected": len(_rej)}
+        # 2026-12-28：契约闸门可能改写/补齐槽位文本；落盘前按同一把「渲染后 md 长度」尺再校一次，
+        # 免得 wb_api 量的是闸门之前的长度、写进文件/索引的却是更长的版本。与 make_doc 同源。
+        try:
+            _mc_fit = _summary_limit()
+            try:
+                _dl = int((doc.get("size") or {}).get("limit_chars") or 0)
+                if _dl > 0:
+                    _mc_fit = min(_mc_fit, _dl)   # 生成时按更小上限裁过 → 落盘也不能长回去
+            except Exception:
+                pass
+            doc["slots"] = normalize_slots(doc.get("slots") or {})
+            if len(render_md(doc)) > _mc_fit:
+                _fit_doc(doc, _mc_fit, dropped=doc.setdefault("dropped_by_slot", {}),
+                         truncated=bool(doc.get("truncated")))
+            else:
+                doc["source_hash"] = _slots_hash(doc["slots"])
+                doc.setdefault("size", {})["rendered_chars"] = len(render_md(doc))
+                doc["size"]["limit_chars"] = _mc_fit
+                doc["size"]["hard_overflow"] = False
+        except Exception as _e_fit:
+            print("handoff_store: 闸门后 refit 失败（保留闸门结果）%r" % (_e_fit,), file=sys.stderr)
     except Exception as _e:
         print("handoff_store: 契约闸门异常，拒绝落盘 %r" % _e, file=sys.stderr)
         raise RuntimeError("handoff 契约闸门异常，拒绝落盘：%r" % (_e,))

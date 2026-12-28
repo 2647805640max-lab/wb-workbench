@@ -84,6 +84,15 @@ _DENY_NAME_HINTS = (
 DENY_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".pytest_cache"}
 MAX_READ_BYTES = 120_000        # 单文件最多读 120KB
 MAX_RETURN_CHARS = 2400         # 单次工具返回给模型的字符上限（兜底）
+# 2026-12-28：search_memory 默认仍走 TOOL_BUDGET["search_memory"]（1600）；
+# 只有调用方显式 full=true / max_chars 时才放宽，硬上限 20000 字（约 1 万 token）。
+SEARCH_MEMORY_HARD_CAP = 20000
+MEMORY_READ_HARD_CAP = 20000    # 从 memory_store 读取时的单条上限
+# full=true 但没显式给 max_chars 时的默认上限：6000 字（中文折算约 4000–4500 tokens）压到
+# context_guard 的单条外置线（single_tool_result_limit=6000 tokens）以下，保证「读一条完整结论」
+# 能直接进模型上下文，而不是被护栏外置成文件再读一次。
+# 确实要一次读多条更多正文 → 显式 max_chars（≤20000；折算超 6000 tokens 时仍按护栏规则外置）。
+SEARCH_MEMORY_FULL_DEFAULT_CAP = 6000
 
 # ---------------------------------------------------------------- 上下文预算
 #
@@ -791,14 +800,56 @@ def _shape_read_rules(r, budget):
 
 
 def _shape_search_memory(r, budget):
+    """长期记忆：默认摘要但**必须披露截断**；full=true / max_chars 时可读全文。
+
+    2026-12-28：旧实现每条只给 value[:per] 且不告诉模型原文多长、也不给读全文的途径
+    （tools.py 旧 793-801；memory_store.search 默认 max_chars=300），模型把截断片段
+    当成结论 —— 真实证据：项目/piagent-第一阶段收尾-20261216 全文 3533 字，
+    Pi 只看到前 300 字，报告里写「context-mode 结论被截断/没结案」。
+    现在每条带 value_chars/truncated，顶层带 total_chars/returned_chars/hint。
+    """
     hits = r.get("hits") or []
-    per = max(120, (budget - 260) // max(1, len(hits)))
-    out = []
-    for h in hits:
-        out.append({"key": h.get("key"), "date": h.get("date"),
-                    "kind": h.get("kind"), "value": str(h.get("value") or "")[:per]})
-    return {"ok": r.get("ok"), "count": r.get("count"), "source": r.get("source"),
-            "hits": out}
+    full = bool(r.get("full"))
+    total_chars = sum(len(str(h.get("value") or "")) for h in hits)
+    n = len(hits)
+    # 每条新增 value_chars/truncated 约 34 字 + 顶层披露字段约 150 字，先从预算里扣掉
+    overhead = 210 + 46 * n
+    avail = max(120, budget - overhead)
+    out_hits = []
+    used = 0
+    per = 0
+    if full:
+        for h in hits:
+            v = str(h.get("value") or "")
+            room = max(0, avail - used)
+            show = v[:room]
+            used += len(show)
+            out_hits.append({"key": h.get("key"), "date": h.get("date"), "kind": h.get("kind"),
+                             "value": show, "value_chars": len(v),
+                             "truncated": len(show) < len(v)})
+    else:
+        per = max(80, avail // max(1, n))
+        for h in hits:
+            v = str(h.get("value") or "")
+            show = v[:per]
+            used += len(show)
+            out_hits.append({"key": h.get("key"), "date": h.get("date"), "kind": h.get("kind"),
+                             "value": show, "value_chars": len(v),
+                             "truncated": len(show) < len(v)})
+    out = {"ok": r.get("ok"), "count": r.get("count"), "source": r.get("source"),
+           "total": r.get("total"), "full": full, "total_chars": total_chars,
+           "returned_chars": used, "truncated": any(x["truncated"] for x in out_hits),
+           "hits": out_hits}
+    if out["truncated"]:
+        if full:
+            out["hint"] = ("全文模式本次预算 %d 字，实际只给了 %d/%d 字；建议 top_k=1 读完整一条，"
+                           "或显式 max_chars（上限 20000）；也可把 query 写窄"
+                           % (budget, used, total_chars))
+        else:
+            out["hint"] = ("以上是摘要（每条约 %d 字），原文共 %d 字只展示了 %d 字；"
+                           "读全文请再调 search_memory(full=true)（可配 max_chars，上限 20000）"
+                           % (per, total_chars, used))
+    return out
 
 
 def _short_path(p, keep=2):
@@ -898,9 +949,14 @@ def _minify(name, r):
         return {"ok": r.get("ok"), "count": r.get("count"),
                 "titles": [str(x.get("title"))[:60] for x in (r.get("items") or [])[:8]]}
     if name == "search_memory":
-        return {"ok": r.get("ok"), "count": r.get("count"),
-                "hits": [{"key": h.get("key"), "date": h.get("date")}
-                         for h in (r.get("hits") or [])[:5]]}
+        out = {"ok": r.get("ok"), "count": r.get("count"),
+               "truncated": True,
+               "hits": [{"key": h.get("key"), "date": h.get("date"),
+                         "value_chars": len(str(h.get("value") or "")),
+                         "value": str(h.get("value") or "")[:80]}
+                        for h in (r.get("hits") or [])[:5]],
+               "note": "预算不足，记忆正文只给前 80 字；读全文请调 search_memory(full=true, max_chars=…) 或收窄 query"}
+        return out
     if name == "read_rules":
         rr = r.get("rules") or {}
         return {"ok": r.get("ok"),
@@ -936,6 +992,91 @@ def _minify(name, r):
     return keep
 
 
+_ERR_HINT_RE = re.compile(
+    r"(error|exception|traceback|denied|not found|no such|cannot|can't|failed|failure|fatal|"
+    r"abort|segfault|panic|timed? ?out|invalid|undefined|not recognized|不是内部|无法|拒绝|越界|错误|失败)",
+    re.I)
+
+
+def _last_error_line(text, limit=200):
+    """从 output_tail 里挑最能说明问题的一行：优先最后一个「像错误」的行，否则最后一个非空行。"""
+    lines = []
+    for raw in str(text or "").replace("\r", "\n").split("\n"):
+        s = " ".join(raw.split())
+        if not s or set(s) <= set("-=_*# "):
+            continue
+        lines.append(s)
+    if not lines:
+        return ""
+    pick = ""
+    for s in reversed(lines):
+        if _ERR_HINT_RE.search(s):
+            pick = s
+            break
+    if not pick:
+        pick = lines[-1]
+    return _redact_secrets(pick)[:limit]
+
+
+def _clean_digest(s, limit=480):
+    s = str(s or "").replace("\x00", "")
+    s = "".join(ch if (ch >= " " or ch == "\t") else " " for ch in s)
+    s = " ".join(s.split())
+    return _redact_secrets(s)[:limit]
+
+
+def tool_error_summary(name, result, text=None, limit=480):
+    """把工具原始结果提炼成一条**有信息量、可脱敏、限长**的失败原因。
+
+    2026-12-28 真实证据（state/tasks.db tool_executions，866 行）：
+      · FAILED：run_sandboxed 46、fetch_url 12、picture_check 1 —— 三者的 error_json
+        全是 {"error":"tool returned ok=False"}（wb_mcp_server.py:271 旧写法）；
+      · 真因在 result_json.text 里：fetch_url 是 TimeoutError/HTTP 403/429/只允许 http；
+        run_sandboxed 是 exit_code 126/127/1/2 + output_tail 末行；picture_check 是 error。
+    这里只做「提取 + 脱敏 + 限长」，不改 ok 判定，不把完整输出/堆栈写进账本。
+    返回示例：
+      fetch_url: TimeoutError: The read operation timed out
+      run_sandboxed: exit_code=126 timed_out=false log_id=exec-job-… | /usr/bin/bash: line 21: …: Permission denied
+    """
+    name = str(name or "tool")
+    r = result if isinstance(result, dict) else {}
+    bits = []
+    if name == "run_sandboxed" or ("exit_code" in r and "output_tail" in r):
+        head = "exit_code=%s" % r.get("exit_code")
+        if r.get("timed_out"):
+            head += " timed_out=true"
+        if r.get("log_id"):
+            head += " log_id=%s" % r.get("log_id")
+        bits.append(head)
+        err = _clean_digest(r.get("error"), 200)
+        if err:
+            bits.append(err)
+        tail = _last_error_line(r.get("output_tail"), 200)
+        if tail and (not err or tail[:40] not in err):
+            bits.append(tail)
+    for k in ("error", "message", "detail", "reason"):
+        v = r.get(k)
+        if v and not (name == "run_sandboxed" or "exit_code" in r):
+            bits.append(_clean_digest(v, 260))
+            break
+    if not bits:
+        # 原始 result 没带原因时，从给模型看的 text（应为 JSON）里再捞一次
+        try:
+            d = json.loads(text) if isinstance(text, str) and text.strip().startswith("{") else {}
+        except Exception:
+            d = {}
+        if isinstance(d, dict):
+            for k in ("error", "message", "hint", "note"):
+                if d.get(k) and "未提供原因" not in str(d.get(k)):
+                    bits.append(_clean_digest(d.get(k), 260))
+                    break
+    if r.get("hint") and _ERR_HINT_RE.search(str(r.get("hint"))):
+        bits.append("hint=" + _clean_digest(r.get("hint"), 120))
+    if not bits:
+        bits.append("失败但工具未返回原因（ok=false）")
+    return _clean_digest("%s: %s" % (name, " | ".join(bits)), limit)
+
+
 def _shape_run_sandboxed(r, budget):
     """沙箱执行结果：退出码 / log_id / 输出尾部必须活下来。
 
@@ -958,6 +1099,10 @@ def _shape_run_sandboxed(r, budget):
     for k, cap in (("error", 400), ("hint", 300), ("note", 200)):
         if r.get(k) and not out.get(k):
             out[k] = str(r[k])[:cap]
+    # 2026-12-28：沙箱失败时 raw.error 常为空串，模型只看到 exit_code + output_tail，
+    # 且没有一句话总结。补一条 error 摘要（与 tool_executions.error_json 同源）。
+    if r.get("ok") is False and not out.get("error"):
+        out["error"] = tool_error_summary("run_sandboxed", r, limit=320)
     return out
 
 
@@ -1077,7 +1222,7 @@ def shape_result(name, result, budget=None):
     return out
 
 
-def serialize_result(name, result, max_chars=None):
+def serialize_result(name, result, max_chars=None, limit_override=None):
     """整形 + 限长，返回给模型的那段字符串（**保证是合法 JSON**）。
 
     两层：
@@ -1086,8 +1231,12 @@ def serialize_result(name, result, max_chars=None):
         这样「缩内容」不会把上限也一起缩掉（上一版就是这么把 JSON 砍成半截的）。
     实在放不下就退到 minify（保骨架、丢正文），并**砍条目数**直到能放下，
     绝不返回半截 JSON（模型看到半截 JSON 会开始猜后面的内容）。
+    limit_override：调用方按参数显式放大的预算（目前只有 search_memory full/max_chars）；
+    仍受 max_chars 下压，所以测试/调用方传更小的 max_chars 依然生效。
     """
     limit = TOOL_BUDGET.get(name, 1800)
+    if limit_override:
+        limit = max(240, int(limit_override))
     if max_chars:
         limit = min(limit, max(240, int(max_chars)))
     alloc = limit
@@ -1864,7 +2013,7 @@ def t_read_holdings(platform="", **kw):
     return res
 
 
-def t_search_memory(query="", top_k=5, tag="", kind="", **kw):
+def t_search_memory(query="", top_k=5, tag="", kind="", full=False, max_chars=0, **kw):
     """检索用户的**长期记忆**（DSH memcore 记忆库，只读）。
 
     分层记忆里的「长期事实层」：
@@ -1873,22 +2022,37 @@ def t_search_memory(query="", top_k=5, tag="", kind="", **kw):
       · 持仓口径与历次快照结论（哪份是真值、哪些数已过期）
 
     为什么必须「按需拉」而不是常驻上下文：
-      memcore 里有 991 条记忆，全塞进 16K 上下文会直接爆。
+      memcore 有上千条记忆（2026-12-28 实测 1078 条），全塞进上下文会直接爆。
       ⇒ 模型觉得需要回忆时才调它（这就是 RAG 延迟加载）。
+
+    ★ 2026-12-28 修：memory_store.search 默认 max_chars=300 会把每条 value 先切到 300 字，
+      这里改为向它要全文（上限 MEMORY_READ_HARD_CAP），由 _shape_search_memory 按预算
+      裁剪并**披露** value_chars/truncated；full=true 或 max_chars=… 时给全文（上限 20000 字）。
     """
     q = (query or "").strip()
     if not q:
         return {"ok": False, "error": "query 不能为空",
                 "hint": "把要回忆的关键词填进 query，例如：我之前的仓位上限是多少"}
     try:
+        top = max(1, min(20, int(top_k) or 5))
+    except Exception:
+        top = 5
+    try:
+        mc_req = int(max_chars or 0)
+    except Exception:
+        mc_req = 0
+    try:
         hits, meta = memory_store.search(
-            q, top=int(top_k) or 5,
-            tag=(tag or "").strip() or None, kind=(kind or "").strip() or None)
+            q, top=top,
+            tag=(tag or "").strip() or None, kind=(kind or "").strip() or None,
+            max_chars=MEMORY_READ_HARD_CAP)
     except Exception as e:
         return {"ok": False, "error": "记忆检索失败：%s" % e}
     return {"ok": True, "count": len(hits), "source": meta.get("source"),
             "total": meta.get("total"),
+            "full": bool(full), "max_chars": mc_req,
             "hits": [{"key": h.get("key"), "value": h.get("value"),
+                      "value_chars": len(str(h.get("value") or "")),
                       "kind": h.get("kind"), "date": h.get("date"),
                       "score": h.get("score")} for h in hits]}
 
@@ -2761,11 +2925,18 @@ TOOLS = [
         "name": "search_memory",
         "description": ("检索用户的**长期记忆**（偏好、历史决策、持仓口径结论）。"
                         "问「我之前怎么定的/我的偏好是什么/上次那批数据为什么作废」用它。"
-                        "只读，按需拉取，不会自动灌进上下文。"),
+                        "只读，按需拉取，不会自动灌进上下文。"
+                        "默认只回每条摘要（1600 字预算），hits 里带 value_chars/truncated 提示原文多长；"
+                        "若 truncated=true 或要读完整结论/决策原文，再调一次并带 full=true"
+                        "（建议配 top_k=1 读完整原文；full 默认上限 6000 字，max_chars 可到 20000）"
+                        "或收窄 query/top_k。不要拿摘要片段当完整结论。"),
         "parameters": {"type": "object", "properties": {
             "query": {"type": "string", "description": "回忆关键词，中文"},
-            "top_k": {"type": "integer", "description": "返回条数，默认 5"},
+            "top_k": {"type": "integer", "description": "返回条数，默认 5（最大 20）"},
             "tag": {"type": "string", "description": "只取某个标签的记忆（可选）"},
+            "kind": {"type": "string", "description": "只取某类记忆（fact/preference/decision/task/issue 等，可选）"},
+            "full": {"type": "boolean", "description": "true=读命中记忆的完整正文（默认 false 只给摘要）；建议配 top_k=1；默认上限 6000 字"},
+            "max_chars": {"type": "integer", "description": "本次返回的总字符预算（可选，400–20000）；用于读长记忆全文"},
         }, "required": ["query"]}}},
     {"type": "function", "function": {
         "name": "get_runtime_info",
@@ -2912,10 +3083,31 @@ def run_tool_for_model(name, args, max_chars=None):
     """
     ok, raw = run_tool(name, args)
     try:
-        text = serialize_result(name, raw, max_chars)
+        text = serialize_result(name, raw, max_chars,
+                                limit_override=_search_memory_limit(name, raw, args))
     except Exception:
         text = json.dumps(raw, ensure_ascii=False)[:1800]
     return ok, text, raw
+
+
+def _search_memory_limit(name, raw, args):
+    """search_memory 的单次预算：默认不变（TOOL_BUDGET=1600）；显式 full/max_chars 才放大，封顶 20000。"""
+    if name != "search_memory" or not isinstance(raw, dict):
+        return None
+    a = args if isinstance(args, dict) else {}
+    try:
+        mc = int(a.get("max_chars") or 0)
+    except Exception:
+        mc = 0
+    if mc > 0:
+        return max(400, min(SEARCH_MEMORY_HARD_CAP, mc))
+    if raw.get("full") or a.get("full"):
+        hits = raw.get("hits") or []
+        tot = sum(len(str(h.get("value") or "")) for h in hits if isinstance(h, dict))
+        want = tot + 320 + 96 * len(hits)
+        return max(TOOL_BUDGET.get("search_memory", 1600),
+                   min(SEARCH_MEMORY_FULL_DEFAULT_CAP, want))
+    return None
 
 
 def run_tool(name, args):
@@ -2953,4 +3145,3 @@ def run_tool(name, args):
         return False, {"ok": False, "error": "参数不对：%s" % e}
     except Exception as e:
         return False, {"ok": False, "error": "工具执行异常：%s" % e}
-
