@@ -10,8 +10,8 @@
   'use strict';
 
   var C = (global.WBPC = {});
-  C.VERSION = '0.0.10';
-  global.WB_UI_BUILD = '2026-12-29.2';   /* vc90 UI（底部 5 栏导航/资料子标签/电脑独立页/离线横幅）+ vc91 安全收口（去内嵌 token、明文仅限回环） */
+  C.VERSION = '0.0.12';
+  global.WB_UI_BUILD = '2026-12-29.3';   /* vc93：握手后顶栏显示真实权限徽标（全部权限/只读 via /api/pc/whoami）；vc92 E2E 启用 */
 
   /* 只读常量（契约 §3.2）：公网状态 / VPS 探针 / 断机快照（不依赖电脑） */
   C.CONFIG = {

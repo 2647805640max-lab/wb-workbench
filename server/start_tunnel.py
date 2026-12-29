@@ -38,7 +38,7 @@ SSH = r"C:\Windows\System32\OpenSSH\ssh.exe"
 # ★ 2026-12-11：手机真正走的那条路（TLS 终结在 VPS 的 Caddy）。
 #   判活只看本机 PID 是不够的 —— 实测 12-09 09:20 起的 ssh 进程活着 2 天，
 #   中间照样「时通时不通」：进程在、反向转发已死，看护却报 already running。
-PUBLIC_PROBE = "https://203.0.113.10.example.com:8443/api/health?lite=1"
+PUBLIC_PROBE = "https://backup.example.com/api/health?lite=1"  # 2026-12-29 关闭 plain-ip:8443 后改走 CF 备用域名（仍经 VPS 28917 → ssh -R → PC 8219）
 
 BASE = Path(r"<WB_ROOT>")
 PROXY_SCRIPT = BASE / "wb_pubproxy.py"

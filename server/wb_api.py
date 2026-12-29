@@ -45,6 +45,7 @@ import estop
 import device_auth
 import wb_share
 import wb_status_page
+import wb_e2e
 from aiohttp import web
 
 for _s in ("stdout", "stderr"):
@@ -391,11 +392,27 @@ PUBLIC_HEADER = "X-WB-Origin"
 # 手机设备签名的请求（wb_public=True）只能读；非 GET/HEAD/OPTIONS 一律拒写。
 # 例外：纯只读对话入口（agent 收到 _public 后只挂只读工具集）与设备首次配对。
 # 本机请求（无 public 头）与已配对手机签名请求不受影响。
+# 2026-12-29 03:35 收口：公网「未签名写入」白名单**只留配对引导**。
+# 手机 vc94 起全链路走 E2E（/e2e 信封 → owner），PcChat 的 chat/会话 CRUD 不再需要
+# 走公网明文写；于是把 /api/chat*、/api/agent*、/api/text/plain、/api/prompt/assist
+# 与 /api/sessions* 全部移出白名单 —— 拿 token 而没有设备签名的人不能对话（省 GPU）、
+# 不能建/删会话。E2E 一旦没开（notes 的 e2e: on 与 marker 都没了），手机上会直接 403，
+# 属于「不静默降级」，日志有「公网拒写（未签名）」可查。
 _PUBLIC_READONLY_POSTS = frozenset({
-    "/api/chat", "/api/chat/stream", "/api/text/plain",
-    "/api/agent/stream", "/api/agent/submit", "/api/prompt/assist",
     "/api/device/pair",
 })
+# 2026-12-29 03:35：会话 CRUD 也不再走公网明文（vc94 走 E2E），此处前缀表清空。
+_PUBLIC_WRITE_PREFIXES = ()
+
+
+def _public_write_allowed(path):
+    p = path or ""
+    if p in _PUBLIC_READONLY_POSTS:
+        return True
+    for pre in _PUBLIC_WRITE_PREFIXES:
+        if p == pre or p.startswith(pre + "/"):
+            return True
+    return False
 
 
 def _header_token_ok(request):
@@ -451,9 +468,43 @@ def _public_get_allowed(request):
     return p in _PUBLIC_GET_EXACT or p.startswith(_PUBLIC_GET_PREFIXES)
 
 
+# 2026-12-29：真实权限自检（给手机主界面显示「全部权限 / 只读」用）。
+# 角色判定只看 guard 已经验过的身份标记，不信任任何客户端自报：
+#   wb_public=True                         → public 只读
+#   wb_device_auth（已配对设备 HMAC）       → owner（设备签名）
+#   无 public 且无设备签名（本机/已验签请求）→ owner（本机）
+#   其中带 X-WB-E2E-Device（仅 wb_e2e 内部转发会加，wb_pubproxy 剥外部伪造）→ owner via e2e
+async def h_whoami(request):
+    wb_public = bool(request.get("wb_public"))
+    dav = request.get("wb_device_auth")
+    e2e_dev = (request.headers.get("X-WB-E2E-Device") or "").strip()
+    if e2e_dev and not wb_public:
+        role, via, e2e = "owner", "e2e", True
+    elif dav:
+        role, via, e2e = "owner", "device_hmac", False
+    elif wb_public:
+        role, via, e2e = "public", "token_readonly", False
+    else:
+        role, via, e2e = "owner", "local", False
+    dev_id = ""
+    if isinstance(dav, dict):
+        dev_id = str(dav.get("device_id") or "")
+    if not dev_id and e2e:
+        dev_id = e2e_dev
+    return web.json_response({"ok": True, "role": role,
+                              "readonly": role != "owner",
+                              "via": via, "e2e": bool(e2e),
+                              "device_id": dev_id},
+                             headers={"Cache-Control": "no-store"})
+
+
 @web.middleware
 async def guard(request, handler):
     if request.method == "OPTIONS":
+        return await handler(request)
+    # 2026-12-29 E2E 网关：/e2e（密文信封）与 /e2e/pub（PC 公钥）自带协议级认证/加密，
+    # 跳过静态 token 与 public 闸门；限流/大小/解密/验签由 wb_e2e 内部处理（每 IP 限流）。
+    if request.path in ("/e2e", "/e2e/pub"):
         return await handler(request)
     request["wb_device_auth"] = None
     try:
@@ -472,7 +523,7 @@ async def guard(request, handler):
     # 2026-12-28：公网只读写闸门（详见 _PUBLIC_READONLY_POSTS）。拒绝记日志，方便
     # 排查手机端是否有未签名的写请求被误伤。
     if (request["wb_public"] and request.method not in ("GET", "HEAD", "OPTIONS")
-            and request.path not in _PUBLIC_READONLY_POSTS):
+            and not _public_write_allowed(request.path)):
         log("公网拒写（未签名）：%s %s" % (request.method, request.path))
         return web.json_response({"ok": False, "error": "E_READONLY",
                                   "message": "公网写入需要已配对手机的设备签名（owner）"},
@@ -7854,6 +7905,10 @@ def make_app():
         log("⚠ 文件分享路由挂载失败：%r" % e)
     sessions_store.register(app)
     imgstore.register(app)          # /api/img/chat/<hash>.<ext> 对话图
+    # 2026-12-29 E2E 网关：CF 只见 POST /e2e 密文；内部转发回本机 8210 的既有业务路由。
+    # token 传 callable：/api/auth/rotate 轮换后内部转发仍用活令牌。
+    wb_e2e.register(app, log=log, cfg=CFG, token=lambda: TOKEN)
+    app.router.add_get("/api/whoami", h_whoami)
     # ★ 兜底路由必须最后加：aiohttp 按注册顺序匹配，先加会把所有具体路由吞掉
     app.router.add_route("*", "/{tail:.*}", h_catch_all)
     return app

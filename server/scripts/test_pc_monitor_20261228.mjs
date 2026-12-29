@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* scripts/test_pc_monitor_20261228.mjs — 可复跑专项测试（2026-12-28，vc90）
  *
- * 用法：D:\nodejs\node.exe scripts\test_pc_monitor_20261228.mjs [--live] [--no-dom]
+ * 用法：<NODE_DIR> scripts\test_pc_monitor_20261228.mjs [--live] [--no-dom]
  *  1) Node vm 载入 pc-monitor.js 的纯函数（无 document 分支就是给这里用的）：白名单/格式化/状态机/采样环/SVG/缓存。
  *  1b) vc90 链路时序：X-WB-Resp-Ms / Server-Timing(cfRequestDuration/app/cfOrigin) / CF-Cache-Status 解析；
  *      缺失/非数字/非法头 → N/A/null；往返 ms 进入同一 60 点采样环 + sparkline('r')；dataHTML/buildView 渲染。
@@ -317,10 +317,10 @@ has(BRIEF, 'd.trending && d.trending.generatedAt', 'pc-brief.js：用 trending.g
 has(BRIEF, '缓存 · 可能过期', 'pc-brief.js：过期时显示「缓存 · 可能过期」');
 has(BRIEF, 'br-stale', 'pc-brief.js：过期提示条');
 lacks(BRIEF, "meta.textContent = '更新于 ' + fmtTime()", 'pc-brief.js：不再用当前时间冒充更新于');
-has(CORE, "C.VERSION = '0.0.10'", 'pc-core.js：C.VERSION=0.0.10（vc91，原 vc90 断言随版本升）');
+has(CORE, "C.VERSION = '0.0.12'", 'pc-core.js：C.VERSION=0.0.12（vc93，原 vc90 断言随版本升）');
 ok(CORE.indexOf("global.WB_UI_BUILD = '2026-12-29.") >= 0, 'pc-core.js：WB_UI_BUILD=2026-12-29.x（vc91）');
-has(APKTOOL, 'versionCode: 91', 'apktool.yml：versionCode 91（vc91）');
-has(APKTOOL, 'versionName: 0.0.10', 'apktool.yml：versionName 0.0.10（vc91）');
+has(APKTOOL, 'versionCode: 94', 'apktool.yml：versionCode 94（vc94）');
+has(APKTOOL, 'versionName: 0.0.13', 'apktool.yml：versionName 0.0.13（vc94）');
 has(MON_SRC, 'performance.now', 'pc-monitor.js：往返用 performance.now 测量');
 has(MON_SRC, "'x-wb-resp-ms'", 'pc-monitor.js：读取 x-wb-resp-ms');
 has(MON_SRC, "'server-timing'", 'pc-monitor.js：读取 server-timing');

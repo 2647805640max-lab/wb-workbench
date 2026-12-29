@@ -125,6 +125,7 @@ def main():
             return p.returncode, (p.stdout or "") + (p.stderr or "")
         except Exception as e:
             return -1, str(e)
+    skips = []
     rc, out = run(["adb", "get-state"])
     if rc == 0 and "device" in out:
         rc, out = run(["adb", "shell", "dumpsys package com.local.workbench | grep -E 'versionCode=|versionName='"])
@@ -132,10 +133,13 @@ def main():
         m = re.search(r"versionCode=(\d+)", out)
         chk("E1 手机 App versionCode>=90", bool(m) and int(m.group(1)) >= 90, m.group(0) if m else out[:80])
     else:
-        chk("E1 adb 手机", False, "not connected")
+        # 2026-12-29：手机离线时与 verify_four_tier 一致记 SKIP（环境缺失，不算失败）；
+        # 手机在线时仍要求 versionCode>=90。退出码只由 FAIL 决定。
+        skips.append("E1 adb 手机未连接（离线跳过）")
+        print("[SKIP] E1 手机 adb 未连接（手机离线；插回后复跑本项）")
 
     fails = [r for r in res if not r[1]]
-    print("\nSUMMARY total=%d pass=%d fail=%d" % (len(res), len(res) - len(fails), len(fails)))
+    print("\nSUMMARY total=%d pass=%d fail=%d skip=%d" % (len(res) + len(skips), len(res) - len(fails), len(fails), len(skips)))
     return 1 if fails else 0
 
 

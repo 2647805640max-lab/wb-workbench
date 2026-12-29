@@ -12,7 +12,7 @@
   "links": {
     "tailnet": "http://100.64.0.1:8210",
     "public": "https://example.com",
-    "_说明": "2026-12-28 起：public 走域名（Cloudflare 边缘 443 → tunnel → 本机 wb_pubproxy 8219）；备用入口可用 backup.example.com（VPS Caddy 8443 → ssh -R → 8219）。tailnet = 裸 TCP 到回环 8210（8210 仍只绑 127.0.0.1）。/api/health 的 links 字段用这两条做后台自检（每 60 秒，结果是缓存）；留空 = 不自检那一路。改完重启 wb_api 生效。"
+    "_说明": "2026-12-29 起：public 走域名（Cloudflare 边缘 443 → tunnel → 本机 wb_pubproxy 8219）；备用入口 backup.example.com 走 VPS 隧道（VPS 回环 28917 → ssh -R → 8219）；旧 Caddy 8443 直连已关闭。E2E 走闸门子域 gate.example.com（只放行 /e2e 与 /e2e/pub）。tailnet = 裸 TCP 到回环 8210（8210 仍只绑 127.0.0.1）。/api/health 的 links 字段用这两条做后台自检（每 60 秒，结果是缓存）；留空 = 不自检那一路。改完重启 wb_api 生效。"
   },
   "comfy": {
     "base": "http://127.0.0.1:8192",

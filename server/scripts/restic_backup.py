@@ -37,7 +37,7 @@ import time
 
 # --------------------------------------------------------------------------- paths / constants
 
-BASE_DIR = r"C:\ProgramData\wb-backup"
+BASE_DIR = r"<BACKUP_DIR>"
 RESTIC = os.path.join(BASE_DIR, "bin", "restic.exe")
 PASSWORD_FILE = os.path.join(BASE_DIR, "restic-password.txt")
 LOCK_PATH = os.path.join(BASE_DIR, "restic_backup.lock")

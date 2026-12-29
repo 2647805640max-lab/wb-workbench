@@ -50,6 +50,9 @@ async def _proxy(request):
     #   所以必须按大小写不敏感先剔干净，再统一置值。
     headers = {k: v for k, v in headers.items()
                if k.lower() != PUBLIC_HEADER.lower()}
+    # 2026-12-29：剥掉客户端自带的 E2E 内部标记头（只有 wb_e2e 直连 8210 的内部转发才可信）
+    headers = {k: v for k, v in headers.items()
+               if not k.lower().startswith("x-wb-e2e")}
     headers[PUBLIC_HEADER] = "public"
     body = None
     if request.can_read_body:

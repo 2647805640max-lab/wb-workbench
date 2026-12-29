@@ -12,7 +12,7 @@
  *   D 离线：握手失败时离线条（电脑状态/断机快照）、直达电脑页、恢复后隐藏。
  *   E 分享：列表 4 状态、复制、二次确认吊销/取消、创建（outbox/job）、失败态、/api/pc/share* 未就绪降级。
  *   F 截图：_phone_pull/wb_vc91_shot_*.png（780×1688，2x）。
- * 用法：D:\nodejs\node.exe scripts\test_phone_ui_20261229.mjs [--no-dom] [--no-shots] [--only=shell,computer,...]
+ * 用法：<NODE_DIR> scripts\test_phone_ui_20261229.mjs [--no-dom] [--no-shots] [--only=shell,computer,...]
  * 退出码：0 全过；1 有 FAIL。不打印 token/不访问外网（全部 mock；status 只读常量除外）。
  */
 import fs from 'node:fs';
@@ -90,6 +90,8 @@ function bootScript(data) {
     'var now = Math.floor(Date.now() / 1000);',
     'function clone(o) { return JSON.parse(JSON.stringify(o)); }',
     'window.__MOCK = { pcFail: q.pcFail === "1", vpsFail: q.vpsFail === "1", handshakeFail: q.offline === "1", shareDown: q.shareDown === "1", createFail: false, shares: D.SHARES, outbox: D.OUTBOX };',
+    'window.__MOCK.role = q.role === "public" ? "public" : "owner";',
+    'window.__MOCK.whoamiFail = q.whoamiFail === "1";',
     'window.__FETCHES = []; window.__REQS = []; window.__ERRS = []; window.__COPIED = "";',
     'try { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: function (t) { window.__COPIED = String(t); return Promise.resolve(); } } }); } catch (e) {}',
     'window.addEventListener("error", function (e) { window.__ERRS.push("ERR " + (e.message || "") + " @" + (e.filename || "") + ":" + (e.lineno || 0)); });',
@@ -109,6 +111,7 @@ function bootScript(data) {
     '  if (u.charAt(0) !== "/") return resp({ ok: true });',
     '  if (u.indexOf("/api/pc/handshake") === 0) { if (window.__MOCK.handshakeFail) return reject(); return resp({ ok: true, modelName: "trunk40-UD-IQ4_XS", model: "trunk40-UD-IQ4_XS", mode: "text", rttMs: 42, version: "1.0.10" }); }',
     '  if (u.indexOf("/api/pc/config") === 0) return resp({ ok: true, base: "http://127.0.0.1:8210", model: "trunk40-UD-IQ4_XS" });',
+    '  if (u.indexOf("/api/pc/whoami") === 0) { if (window.__MOCK.whoamiFail) return reject(); if (window.__MOCK.role === "public") return resp({ ok: true, role: "public", readonly: true, via: "token_readonly", e2e: false, device_id: "" }); return resp({ ok: true, role: "owner", readonly: false, via: "e2e", e2e: true, device_id: "dev-mock" }); }',
     '  if (u.indexOf("/api/pc/share/list") === 0) { if (window.__MOCK.shareDown) return resp("<html>404 not found</html>", 404); return resp({ ok: true, count: window.__MOCK.shares.length, items: clone(window.__MOCK.shares) }); }',
     '  if (u.indexOf("/api/pc/share/create") === 0) {',
     '    if (window.__MOCK.createFail) return resp({ ok: false, error: "E_SHARE", message: "创建失败（测试）" }, 500);',
@@ -149,7 +152,7 @@ function bootScript(data) {
 function staticChecks() {
   console.log('\n== A. 静态契约 ==');
   const idx = fs.readFileSync(path.join(UI, 'index.html'), 'utf8');
-  const mustIds = ['bvNav', 'chatView', 'imageView', 'tasksView', 'dataView', 'briefView', 'filesView', 'shareView', 'computerView', 'computerRoot', 'shareRoot', 'offlineBar', 'offlineBarStatus', 'offlineBarSnap', 'dataSeg', 'dataTabBrief', 'dataTabFiles', 'dataTabShare', 'filesDot', 'navDataDot', 'navTasksBadge', 'topTitle', 'sessMenuBtn', 'connPill', 'newChatBtn', 'settingsBtn', 'composer'];
+  const mustIds = ['bvNav', 'chatView', 'imageView', 'tasksView', 'dataView', 'briefView', 'filesView', 'shareView', 'computerView', 'computerRoot', 'shareRoot', 'offlineBar', 'offlineBarStatus', 'offlineBarSnap', 'dataSeg', 'dataTabBrief', 'dataTabFiles', 'dataTabShare', 'filesDot', 'navDataDot', 'navTasksBadge', 'topTitle', 'sessMenuBtn', 'connPill', 'connSub', 'permChip', 'newChatBtn', 'settingsBtn', 'composer'];
   const missing = mustIds.filter((id) => !new RegExp('id="' + id + '"').test(idx));
   ok(missing.length === 0, 'index.html 含全部固定 ID（' + mustIds.length + ' 个）', missing.join(','));
   const navOrder = [...idx.matchAll(/class="bvnav__item[^"]*"[^>]*data-view="([a-z]+)"/g)].map((m) => m[1]);
@@ -165,7 +168,7 @@ function staticChecks() {
   const cssOrder = [...idx.matchAll(/<link rel="stylesheet" href="([a-z-]+\.css)"/g)].map((m) => m[1]);
   ok(['pc-nav.css', 'pc-computer.css', 'pc-share.css'].every((c) => cssOrder.includes(c)), '新 CSS（nav/computer/share）均已接入', cssOrder.join(','));
   const core = fs.readFileSync(path.join(UI, 'pc-core.js'), 'utf8');
-  ok(/C\.VERSION\s*=\s*'0\.0\.10'/.test(core) && /WB_UI_BUILD\s*=\s*'2026-12-29\.\d+'/.test(core), 'pc-core.js VERSION=0.0.10 / WB_UI_BUILD=2026-12-29.x', (/C\.VERSION\s*=\s*'([^']+)'/.exec(core) || [])[1] + ' / ' + (/WB_UI_BUILD\s*=\s*'([^']+)'/.exec(core) || [])[1]);
+  ok(/C\.VERSION\s*=\s*'0\.0\.12'/.test(core) && /WB_UI_BUILD\s*=\s*'2026-12-29\.\d+'/.test(core), 'pc-core.js VERSION=0.0.12 / WB_UI_BUILD=2026-12-29.x', (/C\.VERSION\s*=\s*'([^']+)'/.exec(core) || [])[1] + ' / ' + (/WB_UI_BUILD\s*=\s*'([^']+)'/.exec(core) || [])[1]);
   ok(/VPS_STATUS_URL:\s*'https:\/\/snap\.wb\.club\/38926ea39ccfe41bb848\/status\.json'/.test(core) && /SNAPSHOT_URL:\s*'https:\/\/snap\.wb\.club\/38926ea39ccfe41bb848\/'/.test(core), 'WBPC.CONFIG 含 VPS_STATUS_URL/SNAPSHOT_URL');
   const newFiles = [['pc-nav.css', 2000], ['pc-computer.js', 3000], ['pc-computer.css', 1000], ['pc-share.js', 5000], ['pc-share.css', 2000]];
   for (const [n, min] of newFiles) {
@@ -274,6 +277,10 @@ async function scenarioShell(page, base) {
   ok(await page.eval("document.querySelector('#bvNav [data-view=chat]').getAttribute('aria-current')==='page' && document.querySelectorAll('#bvNav [aria-current]').length===1"), '初始仅「对话」aria-current=page');
   ok(await page.eval("!document.getElementById('sessMenuBtn').hidden && document.getElementById('topTitle').hidden && !document.getElementById('newChatBtn').hidden && !document.getElementById('settingsBtn').hidden && !document.getElementById('connPill').hidden"), '初始顶栏：会话选择/新对话/设置/连接可见，页面标题隐藏');
   ok(await page.eval("document.getElementById('connPill').className.indexOf('conn--ok')>=0"), '握手成功 → conn--ok');
+  await page.waitFor("(function(){var c=document.getElementById('permChip');return c && !c.hidden && c.textContent==='全部权限';})()", 5000);
+  const permInfo = await page.eval("(function(){var c=document.getElementById('permChip');return {txt:c.textContent, cls:c.className, title:c.getAttribute('title')||'', aria:c.getAttribute('aria-label')||''};})()");
+  ok(permInfo.txt === '全部权限' && /permchip--owner/.test(permInfo.cls), '握手成功 → 顶栏显示「全部权限」徽标', JSON.stringify(permInfo));
+  ok(/E2E/.test(permInfo.title) && /E2E/.test(permInfo.aria), '全部权限徽标 title/aria 注明 E2E 加密', permInfo.title);
   ok(!NO_SHOTS && await shot(page, 'chat'), '截图 chat_390');
   // image
   await page.eval("document.querySelector('#bvNav [data-view=image]').click()"); await sleep(350);
@@ -331,6 +338,7 @@ async function scenarioShell(page, base) {
   await page.eval("window.__wbSetView('chat')"); await sleep(200);
   await page.eval("WBPC.state.conn='fail'; WBPC.state.err='测试离线'; WBPC.emit('conn', WBPC.state);"); await sleep(250);
   ok(await page.eval("!document.getElementById('offlineBar').hidden && /电脑离线/.test(document.getElementById('offlineBar').textContent) && /断机快照/.test(document.getElementById('offlineBar').textContent)"), '模拟 conn=fail → 离线条出现（电脑离线 + 断机快照）');
+  ok(await page.eval("document.getElementById('permChip').hidden === true"), '连接失败 → 权限徽标隐藏');
   const barBtns = await page.eval("(function(){var a=document.getElementById('offlineBarStatus').getBoundingClientRect();var b=document.getElementById('offlineBarSnap').getBoundingClientRect();var snap=document.getElementById('offlineBarSnap');return {a:{w:Math.round(a.width),h:Math.round(a.height),r:Math.round(a.right)},b:{w:Math.round(b.width),h:Math.round(b.height),r:Math.round(b.right)},href:snap.getAttribute('href'),target:snap.getAttribute('target')};})()");
   ok(barBtns.a.w > 20 && barBtns.b.w > 20 && barBtns.a.r <= 390 && barBtns.b.r <= 390, '离线条两按钮都在视口内', JSON.stringify(barBtns));
   ok(barBtns.href === 'https://snap.example.com/38926ea39ccfe41bb848/' && barBtns.target === '_blank', '离线条快照链接 = snap.example.com/<slug>/ 且 _blank', JSON.stringify(barBtns));
@@ -341,6 +349,8 @@ async function scenarioShell(page, base) {
   ok(await page.eval("!document.getElementById('offlineBar').hidden"), '回到对话页离线条仍在');
   await page.eval("WBPC.state.conn='ok'; WBPC.state.err=''; WBPC.emit('conn', WBPC.state);"); await sleep(250);
   ok(await page.eval("document.getElementById('offlineBar').hidden"), '连接恢复 → 离线条隐藏');
+  await page.waitFor("(function(){var c=document.getElementById('permChip');return c && !c.hidden && c.textContent==='全部权限';})()", 5000);
+  ok(true, '连接恢复 → 权限徽标重新显示「全部权限」');
   // settings
   await page.eval("document.getElementById('settingsBtn').click()"); await sleep(500);
   const opened = await page.eval("!document.getElementById('settingsSheet').hidden");
@@ -361,6 +371,16 @@ async function scenarioShell(page, base) {
   await page.setViewport(390, 844, 2); await sleep(300);
   const errs = await page.eval('window.__ERRS || []');
   ok(errs.length === 0, 'shell 场景无未捕获 JS 错误', (errs || []).slice(0, 3).join(' | '));
+
+  // 只读权限场景：服务端 /api/pc/whoami 返回 public → 顶栏必须显示「只读」
+  await page.goto(base + '/?role=public');
+  await page.waitFor("window.WBPC && window.WBPC.state && window.WBPC.state.conn === 'ok'", 8000);
+  await page.waitFor("(function(){var c=document.getElementById('permChip');return c && !c.hidden && c.textContent==='只读';})()", 5000);
+  const ro = await page.eval("(function(){var c=document.getElementById('permChip');return {txt:c.textContent, cls:c.className, title:c.getAttribute('title')||''};})()");
+  ok(ro.txt === '只读' && /permchip--readonly/.test(ro.cls), '只读身份 → 顶栏显示「只读」徽标（非全部权限）', JSON.stringify(ro));
+  ok(/只读/.test(ro.title), '只读徽标 title 说明只读', ro.title);
+  ok(!NO_SHOTS && await shot(page, 'perm_readonly'), '截图 perm_readonly_390');
+  ok((await page.eval('window.__ERRS || []')).length === 0, '只读场景无未捕获 JS 错误', (await page.eval('window.__ERRS || []')).slice(0, 2).join(' | '));
 }
 
 async function shot(page, name) {

@@ -168,7 +168,9 @@ def push_phone(base, model="qwen36"):
         "# PC 算力桥接配置（改完保存，插件下次打开生效）\n"
         "base: %s\n"
         "token: %s\n"
-        "model: %s\n" % (base, BRIDGE_TOKEN, model),
+        "model: %s\n"
+        # 2026-12-29：保留手机 E2E 开关行，避免每次推配置把 e2e: on 冲掉（手机端 WbE2EAndroid.isEnabled 读它）
+        "e2e: on\n" % (base, BRIDGE_TOKEN, model),
         encoding="utf-8")
     r = subprocess.run([ADB, "push", str(local), PHONE_CFG],
                        capture_output=True, text=True, timeout=60)

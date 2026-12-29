@@ -544,7 +544,7 @@ def _in_allow(p: Path) -> bool:
 
     ★ 显式拒绝扩展路径(`\\?\`)、设备路径(`\\.\`)和 UNC(`\\\\server\share`)。
       实测这几类靠 resolve() 会解析成奇怪但"看似在白名单"的路径（例如
-      `\\localhost\C$\Windows` 被解析成 `E:\localhost\C$\Windows`）。
+      `\\localhost\C$\Windows` 被解析成 `<SANDBOX>/C$/Windows`）。
       虽然那种路径通常不存在、读不到数据，但**不该依赖这种巧合**，直接拒。
     """
     raw = str(p)

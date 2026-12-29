@@ -47,6 +47,8 @@
   var S = {
     view: 'chat',
     lastDataView: 'brief',              /* vc91：底栏「资料」记住上次的子视图（默认简报） */
+    perm: null,                         /* vc93：/api/pc/whoami 真实权限（owner=全部权限 / public=只读） */
+    permBusy: false,
     busy: false,
     stopRequested: false,
     sendSeq: 0,                         /* 每次 send 的轮次令牌：stop/newChat 后旧 ensureConnected 回调作废 */
@@ -110,6 +112,7 @@
     el.app = $('app');
     el.connPill = $('connPill');
     el.connSub = $('connSub');
+    el.permChip = $('permChip');
     el.newChatBtn = $('newChatBtn');
     el.settingsBtn = $('settingsBtn');
     /* vc91 壳层：顶栏标题 / 底部 5 栏 / 资料子标签 / 电脑页 / 离线横幅（旧 #modeSeg、#engineMeta 已从 DOM 移除） */
@@ -583,6 +586,49 @@
     if (mode) S.knownMode = mode;
   }
 
+  /* vc93：握手成功后向服务端确认真实权限并显示徽标；只读/全部权限由服务端 /api/pc/whoami 判定，不在前端猜。 */
+  function renderPermChip() {
+    if (!el.permChip) return;
+    if (C.state.conn !== 'ok' || !S.perm) {
+      el.permChip.hidden = true;
+      el.permChip.textContent = '';
+      el.permChip.className = 'permchip';
+      el.permChip.removeAttribute('title');
+      el.permChip.removeAttribute('aria-label');
+      return;
+    }
+    var p = S.perm, cls = 'permchip', txt = '', detail = '';
+    if (p.ok && p.role === 'owner') {
+      cls = 'permchip permchip--owner'; txt = '全部权限';
+      detail = '全部权限（owner）' + (p.e2e ? ' · E2E 加密' : (p.via === 'device_hmac' ? ' · 设备签名' : ' · 本机'));
+    } else if (p.ok && p.role === 'public') {
+      cls = 'permchip permchip--readonly'; txt = '只读';
+      detail = '只读权限（public）· 仅可读取与对话';
+    } else {
+      cls = 'permchip permchip--unknown'; txt = '权限?';
+      detail = '未能读取权限（请稍后重连或检查服务端）';
+    }
+    el.permChip.hidden = false;
+    el.permChip.className = cls;
+    el.permChip.textContent = txt;
+    el.permChip.title = detail;
+    el.permChip.setAttribute('aria-label', '当前权限：' + detail);
+  }
+  function refreshPerm() {
+    if (C.state.conn !== 'ok') { S.perm = null; renderPermChip(); return; }
+    if (S.permBusy) return;
+    S.permBusy = true;
+    C.get('/api/pc/whoami', { timeout: 8000 }).then(function (j) {
+      S.permBusy = false;
+      S.perm = (j && j.ok) ? j : { ok: false };
+      renderPermChip();
+    }, function () {
+      S.permBusy = false;
+      S.perm = { ok: false };
+      renderPermChip();
+    });
+  }
+
   function updateConnUI() {
     var st = C.state;
     var hs = st.hs || {};
@@ -603,7 +649,9 @@
     } else if (st.conn === 'ok') {
       var model = hs.modelName || hs.model || '电脑';
       sub = model;
-      full = '已连接 · ' + model + '，点击查看连接信息';
+      var ptxt = '';
+      if (S.perm && S.perm.ok) ptxt = S.perm.role === 'owner' ? ('全部权限' + (S.perm.e2e ? '·E2E加密' : '')) : '只读权限';
+      full = '已连接 · ' + model + (ptxt ? ' · ' + ptxt : '') + '，点击查看连接信息';
       if (el.connPill) {
         el.connPill.title = full;
         el.connPill.setAttribute('aria-label', full);
@@ -618,6 +666,7 @@
       }
     }
     setText('connSub', sub);
+    renderPermChip();
     noteMode();
   }
 
@@ -728,6 +777,7 @@
       else announce('正在与电脑握手');
     }
     if (st.conn === 'ok') {
+      refreshPerm();                     /* vc93：握手成功后取真实权限并显示「全部权限 / 只读」 */
       if (!S.restoreDone && !S.messages.length && !S.busy) {
         restoreLast();
       } else if (S.restoreDone && !S.busy && S.messages.length) {
@@ -736,6 +786,9 @@
         pollPendingOnce(true, S.pendingEpoch);
       }
       obxKick();   /* 2026-12-20：连上了就试着发离线存下的消息（restore 未完成时 obxFlush 会等） */
+    } else {
+      S.perm = null;
+      renderPermChip();
     }
   }
 

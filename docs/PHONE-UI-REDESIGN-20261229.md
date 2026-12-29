@@ -190,7 +190,7 @@
 ### 10.4 验收（可复跑，均 exit 0）
 | 项 | 命令 | 结果 |
 |---|---|---|
-| 新 UI 专项（CDP 真 390/360 视口 + 真实 index/全部脚本 + mock） | `D:\nodejs\node.exe scripts\test_phone_ui_20261229.mjs` | **PASS 132 / FAIL 0**；静态 + 壳层/资料/分享/电脑/离线；0 未捕获 JS 错误；截图 2x 于 `_phone_pull/wb_vc91_shot_*.png` |
+| 新 UI 专项（CDP 真 390/360 视口 + 真实 index/全部脚本 + mock） | `<NODE_DIR> scripts\test_phone_ui_20261229.mjs` | **PASS 132 / FAIL 0**；静态 + 壳层/资料/分享/电脑/离线；0 未捕获 JS 错误；截图 2x 于 `_phone_pull/wb_vc91_shot_*.png` |
 | 旧 UI/监控专项（版本断言升到 vc91；PcChat 主 base 2 处因安全收口） | `node scripts\test_pc_monitor_20261228.mjs --live` | **278 / 0** |
 | 分享来源专项 | `python scripts\test_share_sources_20261229.py` | **68 / 0** |
 | 站点功能专项 | `... scripts\test_site_features_20261228.py` | **125 / 0** |
@@ -231,6 +231,6 @@
   - `POST /api/pc/share/create {"source":"job","id":"5785a45f9236"}` → 200 ok，`id=8pLVk3YwxbWXKaK0Zfw8tpcM`，`name=wb-5785a45f9236.png`，size 38,957，sha256 与源一致，`url=https://example.com/f/8pLVk…`；job 原图仍在；`/f/<id>` 200、download 200、sha256 一致；App 分享页真机显示该卡（有效 / 38.0 KB / 下载 1/50 / 剩 7 天）；
   - 手机路由只收 `source/id/expires_hours/max_downloads`：`{"inbox_name":...}` → ok=false「source 只能是 job 或 outbox」；
   - 手机 `POST /api/pc/share/revoke {"id":…}` → ok、revoked=true；坏 id → ok=false「分享 id 不合法」；`/f/<id>` → 410；PC `DELETE /api/share/<id>?purge=1` → purged；最终 **share index items=0、files/=0**，job 源文件仍在。
-- **配对态说明（更正 10.4/10.6 对哈希的用法）**：`state/device_auth.json` 的 sha256 **不是常量**——同一设备 `dev-f3d29c2c9f892001718601d6`（created 2026-12-21 23:18，284 B）不变，但 `last_seen/updated` 随每次签名请求更新（观测 1f01381a→48828ea0→70732057→cc1abf08→a14c6dc0→60060913）。判定配对未丢应看设备 id/created 与 `/api/device/status`：本机 token 200/public_request=false、8219 token 200/public_request=true，全部设备签名请求成功。
+- **配对态说明（更正 10.4/10.6 对哈希的用法）**：`state/device_auth.json` 的 sha256 **不是常量**——同一设备 `dev-<DEVICE_ID>`（created 2026-12-21 23:18，284 B）不变，但 `last_seen/updated` 随每次签名请求更新（观测 1f01381a→48828ea0→70732057→cc1abf08→a14c6dc0→60060913）。判定配对未丢应看设备 id/created 与 `/api/device/status`：本机 token 200/public_request=false、8219 token 200/public_request=true，全部设备签名请求成功。
 - **清理**：unsigned/aligned、build 缓存、%TEMP%、设备 `/sdcard/wb_vc91_real_*`、adb forward 18790 均已清；备份在 `_phone_pull\wb_vc91_bak\`（LocalServer/PcShell/wb_share/wb_api 的 .bak-vc91-share）；完整构建校验日志 `_phone_pull\wb_vc91_final_verify.log`（4,935 B）。
 - **仍未单独验证**：真机分享页「吊销」按钮点击（API 吊销 + 真机页面渲染已验证；UI 吊销流程由 `test_phone_ui_20261229.mjs` 覆盖）；生图详情「分享」按钮真机点击。

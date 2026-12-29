@@ -163,8 +163,8 @@
 ```powershell
 # 从快照构建（不用 live 树，避免并发改动混入；build/ 已排除 → 天然清缓存）
 java -jar <TOOLS_DIR>\apktool\apktool.jar b <WB_ROOT>\_phone_pull\wb_vc91_buildsnap -o <WB_ROOT>\_phone_pull\wb_vc91_unsigned.apk   # exit 0，23:58:56
-D:\android-sdk\build-tools\36.1.0\zipalign.exe -f 4 wb_vc91_unsigned.apk wb_vc91_aligned.apk                         # exit 0
-D:\android-sdk\build-tools\36.1.0\apksigner.bat sign --ks ~/.android/debug.keystore --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out wb_vc91_signed.apk wb_vc91_aligned.apk   # exit 0
+<ANDROID_SDK> -f 4 wb_vc91_unsigned.apk wb_vc91_aligned.apk                         # exit 0
+<ANDROID_SDK> sign --ks ~/.android/debug.keystore --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out wb_vc91_signed.apk wb_vc91_aligned.apk   # exit 0
 apksigner.bat verify --print-certs wb_vc91_signed.apk        # exit 0；SHA-256 0ff975c7…9ec6f4
 aapt2.exe dump badging wb_vc91_signed.apk                    # versionCode='91' versionName='0.0.10'
 zipalign.exe -c 4 wb_vc91_signed.apk                         # exit 0
@@ -202,7 +202,7 @@ adb -s 7b557194 shell am start -n com.local.workbench/.MainActivity   # 启动�
 
 ## 4. 测试脚本
 
-`scripts/test_security_apk_20261228.py`（Python 3，复用 `adb` / `D:\android-sdk\build-tools\36.1.0` / `<TOOLS_DIR>\jadx`）：
+`scripts/test_security_apk_20261228.py`（Python 3，复用 `adb` / `<ANDROID_SDK>` / `<TOOLS_DIR>\jadx`）：
 
 ```powershell
 python <WB_ROOT>\scripts\test_security_apk_20261228.py --no-device   # 离线：exit 0，PASS 40 / FAIL 0 / SKIP 1
@@ -257,3 +257,14 @@ adb -s 7b557194 install -r -d <WB_ROOT>\_phone_pull\wb_vc90_signed.apk
 | `_phone_pull/wb_vc91_selftest.log` | `test_security_apk_20261228.py` 全量输出（56 PASS / 0 FAIL / 0 SKIP） |
 | `_phone_pull/wb_vc91_after_install.png` | 安装 vc91 后真机截图（新 UI「电脑」页） |
 | `scripts/test_security_apk_20261228.py` | 可复跑校验脚本（不含任何密钥） |
+
+## 8. 2026-12-29 00:45 收尾补记（并发 UI 会话覆盖 vc91 产物）
+
+- 本文件 §2–§4 的验收对象是 phone-ui 在 **23:59:02** 构建的 `b969a897…52cb2af5`（122,843,064 B，含真机 56/0/0、轮换前旧 vault token 握手、轮换后 00:06 App 重启 `last_seen` +65 s）。
+- 此后并发 UI 会话在 **00:12:54** 重建并覆盖了同一路径 `_phone_pull/wb_vc91_signed.apk`（并在 00:13:01 真机 `install -r`，仍为 vc91/0.0.10）。**当前盘上/真机上的 vc91 = `665bb27b94061121baaeb745838e0670332d82e11b68bb43313c54324f21abc8`**（122,843,064 B）。被覆盖的 `b969a897…` 未另行留存。
+- root 对当前 `665bb27b…` 独立复扫（值只在内存，不打印）：
+  - 57 条目（4 dex + resources.arsc + assets + res + lib）旧 token **0 次**、新 token **0 次**；
+  - `res/xml/network_security_config.xml` 存在；aapt2 `versionCode=91 versionName=0.0.10`；Manifest `usesCleartextTraffic=false`、`networkSecurityConfig=@0x7f020000`（即 `xml/network_security_config`）；NSC base `cleartextTrafficPermitted=false`，`127.0.0.1` / `localhost` / `::1` 三个 domain 允许且 `includeSubdomains=false`；
+  - `apksigner verify` 证书 SHA-256 仍 `0ff975c7980d31a0405b0569e53d5e3d2bbdc655b4781c396ea805654c9ec6f4`。
+- 因此：「去内嵌 token + 明文收紧」在最终 `665bb27b…` 上仍成立（静态复核）；「含真机安全断言 56/56」是在 `b969a897…` 上做的；`665bb27b…` 的真机功能/UI/分享/电脑页证据见 `docs/PHONE-UI-REDESIGN-20261229.md` §10（00:13–00:16，含新 token 生效后的实时电脑页与分享链路）。两部设备后离线（`adb devices` 空），未再重跑安全专项真机断言。
+- 另有 E2E 会话 00:42 生成的 `_phone_pull/wb_vc92_signed.apk`（122,900,466 B，58 条目，含 classes5.dex，E2E 默认关闭，**未安装**）：root 复扫旧/新 token 均 0、`has_nsc=True`；属 `docs/E2E-LINK-20261229.md` 范围，不在本次 P0/P1 tag 内。

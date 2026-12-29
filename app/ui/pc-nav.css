@@ -167,6 +167,41 @@
 .top__lead .conn--fail .conn__sub { color: var(--danger); }
 .top__lead .conn--checking .conn__sub { color: var(--text-secondary); }
 
+/* vc93：握手成功后显示真实权限（服务端 /api/whoami 返回）：全部权限 / 只读 */
+.top__lead .conn .conn__body { gap: 6px; }
+.permchip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--text-strong);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.permchip::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+.permchip--owner { background: var(--success-soft); border-color: var(--success); }
+.permchip--owner::before { background: var(--success); }
+.permchip--readonly { background: var(--warning-soft); border-color: var(--warning); }
+.permchip--readonly::before { background: var(--warning); }
+.permchip--unknown { background: var(--surface-soft); border-color: var(--border-strong); }
+@media (max-width: 374px) {
+  .permchip { padding: 0 6px; font-size: 10.5px; }
+  .top__lead .conn .conn__body { gap: 4px; }
+}
+
 /* ---------- 3. 资料页：固定子标签 + 三块面板 ---------- */
 #dataView { overflow: hidden; }
 

@@ -110,3 +110,31 @@
 - **UI OTA**：设计稿已给（APK 内公钥验签 manifest + 原子替换 + 回退），未实施（需安全评审，3–6d）。
 - **CF Access 浏览器管理页、Worker+KV/Cron 独立边缘状态页、第二条外部探针**：设计稿/规划；需要 Workers/Access 权限与独立 token（当前 CF token 只 Zone 读；Worker 部署未做）。
 - 续费提醒、子域 `docs.`/`files.`（files 目前路径 `/f`）、`/api/health` 从限流表达式排除（未改，VPS 2 req/min 影响可忽略）仍为后续。
+
+## 8. 2026-12-29 追加：关闭对外直连 8443（plain-ip / example.com:8443）
+> 背景：E2E 闸门（sub.example.com）+ 公网未签名写入白名单收口后，只剩 CF 一条入口；旧直连是绕过 CF 的口子，用户决定关。
+
+| 改动点 | 动作 | 实测 |
+|---|---|---|
+| VPS `/etc/caddy/Caddyfile` | 删两个 8443 站点块（`203.0.113.10.example.com:8443`、`example.com:8443`），保留 `http://:8088`（bind 127.0.0.1，snap 静态）；备份 `Caddyfile.bak-20261229-close8443`；`caddy validate` OK → `systemctl restart caddy`（reload 因 admin off 失败，改 restart） | `ss -tlnp` 无 `*:8443` 与 `*:80`；本机 `curl -k https://203.0.113.10.example.com:8443/api/health` → exit 000；`--resolve example.com:8443:203.0.113.10` 同样 000 |
+| 保留不动 | `sshd` 的 `127.0.0.1:28917`（ssh -R → PC 8219）**必须留**：CF `wb-vps` 隧道的 backup/gate 都打它；`http://:8088` snap | `gate/e2e/pub`=200、`backup/api/health`=200、`snap/38926ea…/` + `status.json`=200、main `/api/health`=200 |
+| VPS 探针 `/root/wb-monitor/monitor.py` | backup 目标 `https://203.0.113.10.example.com:8443/api/health?lite=1` → `https://backup.example.com/api/health?lite=1`；备份 `monitor.py.bak-20261229-close8443` | `--once` 后 monitor.log `main=ok backup=ok`（640ms）；切换瞬间日志里有一次 backup down→recovery 告警（已由微信发出 2 条，属切换噪音，非故障） |
+| PC `start_tunnel.py` | `PUBLIC_PROBE` 改 `https://backup.example.com/api/health?lite=1`（否则 `wb_tunnel` 任务每 5 分钟探 8443 失败会反复重启 ssh -R，gate/backup 跟着断）；备份 `state/backup/start_tunnel.py.bak-20261229-close8443` | `python start_tunnel.py --status` → `alive=True remote_bound=True public=True` |
+| 未动 | `wb_api.py` 公网白名单（本次之前已收口）/ tailscale / sing-box 443 / derper / CF WAF / DNS | — |
+
+**回退**：VPS `cp /etc/caddy/Caddyfile.bak-20261229-close8443 /etc/caddy/Caddyfile && systemctl restart caddy`；`monitor.py`、`start_tunnel.py` 同理从各自 `.bak-20261229-close8443` 还原。注意回退后 plain-ip 8443 会重新对外（证书仍在有效期）。
+
+## 9. 2026-12-29 追加：关掉 derper（8843 / 41507）
+> 背景：tailscale 已不用，VPS 上 `derper` 仍在给全网开两个 DERP 中继端口；用户决定关。
+
+| 改动点 | 动作 | 实测 |
+|---|---|---|
+| VPS `derper.service` | `systemctl disable --now derper` | `is-active`=inactive、`is-enabled`=disabled；`ss -lntp` 无 8843/41507 |
+| VPS `derper-certrefresh.timer/.service` | `systemctl disable --now` 两个单元（否则每日 04:30 计时器仍触发） | `systemctl list-timers --all \| grep -ci derper` = 0 |
+| 外部复测（本机） | `/dev/tcp/203.0.113.10/8843`、`/41507` | 两个均 `Connection refused` |
+| 未受影响 | main `/api/health`=200、gate `/e2e/pub`=200、backup `/api/health`=200 | — |
+
+**VPS 现在对外只剩**：`0.0.0.0:22`（sshd，实测 `passwordauthentication no`、`permitrootlogin without-password`，fail2ban active）、`*:443`（sing-box VLESS+Reality，需 UUID）。其余（20241/20242 cloudflared、8088 caddy snap、28917 ssh -R、8888 gunicorn、8787 探针）全部绑 127.0.0.1。
+
+**回退**：`systemctl enable --now derper derper-certrefresh.timer`。
+**观察**：ssh 日均 1.2k 次失败尝试 / 162 个来源 IP，全部字典用户名；`Accepted` 里只有用户家庭 IP 与 VPS 自身。
