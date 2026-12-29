@@ -28,4 +28,5 @@ venv/
 *.apk
 *.idsig
 *.keystore
-build/
+# 只忽略根目录的 build/；app/build/ 是脱敏后的打包脚本，要入库
+/build/
