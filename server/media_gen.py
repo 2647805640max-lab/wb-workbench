@@ -903,16 +903,26 @@ def decode_refs(api, body, max_refs=4, required=False):
             raise MediaError(
                 "E_REF", "第 %d 张参照图像素过大（%dx%d，单张≤16MP、累计≤64MP）" % (idx + 1, w, h))
         pixels_total += px
+        fw, fh = w, h
         try:
             im.load()
             im = im.convert("RGB")
             if max(w, h) > 1600:
                 sc = 1600.0 / max(w, h)
                 im = im.resize((max(1, int(w * sc)), max(1, int(h * sc))), Image.LANCZOS)
+            fw, fh = im.size
             buf = io.BytesIO()
             im.save(buf, "PNG", optimize=False)
         except Exception as e:
             raise MediaError("E_REF", "第 %d 张参照图无法读取：%s" % (idx + 1, e))
+        # 2026-12-30 基准采集（只记录，不改行为）：手机传上来的参照图到底是多大/多少像素/
+        # 存完多大 —— 排查「参照图被截断 / 上传被削掉一截」只能拿这三个数对齐。
+        try:
+            api.perf("image_ref", idx=idx, n=len(items), rid=rid,
+                     in_bytes=len(b), w=w, h=h,
+                     out_w=fw, out_h=fh, stored_bytes=len(buf.getvalue()))
+        except Exception:
+            pass
         p = _refs_dir(api) / (rid + ".png")
         if not p.exists():
             tmp = p.with_name("%s.%s.tmp" % (p.name, uuid.uuid4().hex))
@@ -933,6 +943,13 @@ def decode_refs(api, body, max_refs=4, required=False):
                 except Exception:
                     pass
         out.append({"id": rid, "path": str(p), "w": w, "h": h})
+    # 2026-12-30：超 20MB 打一条预警（阈值只在日志里，不改校验：真上限仍是单张 12MB / 总量 24MB）
+    try:
+        if total > 20 * 1024 * 1024:
+            api.log("参照图总量 %.1fMB（>20MB；单张上限 12MB / 总量 24MB）"
+                    % (total / 1048576.0))
+    except Exception:
+        pass
     return out
 
 
@@ -940,7 +957,7 @@ def ref_is_valid(path):
     return bool(path and os.path.isfile(path))
 
 
-async def _upload_one(session, base, path, sha16):
+async def _upload_one(session, base, path, sha16, api=None):
     name = "wb_ref_%s.png" % sha16
     data = Path(path).read_bytes()
     form = aiohttp.FormData()
@@ -955,6 +972,26 @@ async def _upload_one(session, base, path, sha16):
         d = json.loads(raw)
     out = d.get("name") or name
     sub = d.get("subfolder") or ""
+    # 2026-12-30 基准采集（只记录）：上传完把 ComfyUI 存下的那份读回来，和本地发出去的比。
+    # 只有回读能证明「参照图到 ComfyUI 有没有被截断/改尺寸」。
+    try:
+        if api is not None:
+            rb = b""
+            rw = rh = None
+            async with session.get(base.rstrip("/") + "/view",
+                                   params={"filename": out, "subfolder": sub, "type": "input"},
+                                   timeout=aiohttp.ClientTimeout(total=30)) as vr:
+                if vr.status == 200:
+                    rb = await vr.read()
+            if rb and Image is not None:
+                try:
+                    rw, rh = Image.open(io.BytesIO(rb)).size
+                except Exception:
+                    pass
+            api.perf("image_ref_actual", rid=sha16, sent_bytes=len(data),
+                     actual_bytes=len(rb), actual_w=rw, actual_h=rh)
+    except Exception:
+        pass
     return (sub.replace("\\", "/") + "/" + out) if sub else out
 
 
@@ -968,7 +1005,7 @@ async def upload_refs(api, base, job):
         for p, rid in zip(paths, ids):
             if not os.path.isfile(p):
                 raise MediaError("E_REF", "参照图文件丢失：%s" % p)
-            names.append(await _upload_one(s, base, p, rid))
+            names.append(await _upload_one(s, base, p, rid, api=api))
     job["ref_names"] = names
     return names
 

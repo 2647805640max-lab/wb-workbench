@@ -147,3 +147,16 @@ python -c "import json;[print(r['ts'],r['ev'],r.get('why'),r.get('target'),r.get
 - 17:04–17:25 那 13 条 `LAX /e2e` 仍未归因（那时没有 ip 字段）。怀疑是手机走 **IPv4** 时的落点（CF 对同一 anycast IP 的 v4/v6 落点可不同），
   但当时全为「变化」记录，无 IP。新增 `pub_req` 后若再现，会直接带 IP/UA，可直接判定。
 - 17:25:22 之后 `/e2e` 再无 LAX（98/98 全 AMS），与「用户手机网络切换」时间点吻合，但无客户端日志佐证。
+
+## 五、参照图上传 / 回读采集（2026-12-30 18:1x 补上；上一轮只在对话里说过「记好了」，代码里没落地）
+
+| 事件 | 落点 | 字段 |
+|---|---|---|
+| `image_ref` | `media_gen.decode_refs()` 每张图一条 | idx / n（本次几张）/ **rid**（sha256[:16]）/ **in_bytes**（手机传来的原始字节）/ **w,h**（原图）/ **out_w,out_h**（落盘前是否被缩到 1600 长边）/ **stored_bytes**（存成 PNG 的字节） |
+| `image_ref_actual` | `media_gen._upload_one()` 上传进 ComfyUI 之后**回读 `/view`** | rid / **sent_bytes**（本地发出去） / **actual_bytes**（ComfyUI 存下 / 读回的） / **actual_w,actual_h** |
+| 日志 warning | `decode_refs()` 结束时 | 总量 >20MB 打一行「参照图总量 x.xMB（>20MB；单张上限 12MB / 总量 24MB）」 |
+
+对照口径：`in_bytes` vs `stored_bytes`（服务端有没有削）、`stored_bytes` vs `actual_bytes`（上传到 ComfyUI 有没有截）、`w,h` vs `out_w,out_h`（有没有被缩边）。
+
+已知相关上限（没改，只是记下来）：单张 12MB / 总量 24MB / 单张 ≤16MP、累计 ≤64MP / 长边 >1600 会缩；`/e2e` 信封 `MAX_ENVELOPE=4MB`。
+手机端 `app/ui/pc-image.js` 先缩到长边 ≤1024、JPEG q0.82（data URL >1.2MB 再降到 q0.68）——所以正常不该触发上面任何上限。
