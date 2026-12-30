@@ -46,6 +46,8 @@ import device_auth
 import wb_share
 import wb_status_page
 import wb_e2e
+import media_gen
+import gpu_arbiter
 from aiohttp import web
 
 for _s in ("stdout", "stderr"):
@@ -116,6 +118,35 @@ def log(msg):
         _log_size += len(line.encode("utf-8"))
         if _log_size > LOG_MAX:
             _rotate_log()
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------- 结构化性能日志（2026-12-30 加）
+# 目的：手机端体感慢的「基准采集面」。只追加写，不 print、不影响主流程、失败静默。
+# 落 logs/perf-YYYYMMDD.jsonl，每行一个 JSON：{"ts","ev",...}。
+# 采集点：switch（谁触发/耗时）、stream_done / stream_abort（SSE 首字/分片/断开）、
+#         slots_fail（/slots 探活超时聚合）、idle_switchback、agent_done、image_enqueue。
+_perf_state = {"fh": None, "day": ""}
+
+
+def perf(ev, **kv):
+    try:
+        day = time.strftime("%Y%m%d")
+        if _perf_state["day"] != day or _perf_state["fh"] is None:
+            try:
+                if _perf_state["fh"] is not None:
+                    _perf_state["fh"].close()
+            except Exception:
+                pass
+            d = ROOT / "logs"
+            d.mkdir(parents=True, exist_ok=True)
+            _perf_state["fh"] = open(d / ("perf-%s.jsonl" % day), "a", encoding="utf-8")
+            _perf_state["day"] = day
+        rec = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "ev": ev}
+        rec.update(kv)
+        _perf_state["fh"].write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+        _perf_state["fh"].flush()
     except Exception:
         pass
 
@@ -243,6 +274,15 @@ def client_ip(request):
 
 
 def job_public(job):
+    engine = job.get("engine") or "moss"
+    kind = job.get("kind") or ("video" if engine == "h3" else "image")
+    done = job["state"] == "done"
+    vid_ok = False
+    if done and kind == "video":
+        try:
+            vid_ok = bool(CFG) and (Path(CFG["_state"]) / "videos" / (job["id"] + ".mp4")).is_file()
+        except Exception:
+            vid_ok = False
     return {
         "id": job["id"],
         "state": job["state"],
@@ -255,9 +295,20 @@ def job_public(job):
         "steps": job.get("steps"),
         "seed": job.get("seed"),
         "cfg": job.get("cfg"),
+        "draft": bool(job.get("draft")),
         "model": job.get("model") or "",
         "seconds": round((job.get("finished") or time.time()) - job["created"], 1),
-        "image_url": ("/api/job/%s/image" % job["id"]) if job["state"] == "done" else None,
+        "image_url": ("/api/job/%s/image" % job["id"]) if done else None,
+        "kind": kind,
+        "engine": engine,
+        "loras": job.get("loras") or [],
+        "ref_count": int(job.get("ref_count") or 0),
+        "has_video": bool(vid_ok),
+        "video_url": ("/api/job/%s/video" % job["id"]) if vid_ok else None,
+        "duration": job.get("duration"),
+        "fps": job.get("fps"),
+        "resolution": job.get("resolution"),
+        "h3_mode": job.get("h3_mode"),
         "created": job["created"],
     }
 
@@ -348,6 +399,8 @@ def _query_token_allowed(request):
     #   只放这一个后缀，绝不放开整个 /api/job/（否则任务详情也能用 query 令牌读）。
     if p.startswith("/api/job/") and p.endswith("/image") and p.count("/") == 4:
         return True
+    if p.startswith("/api/job/") and p.endswith("/video") and p.count("/") == 4:
+        return True
     return False
 
 
@@ -429,6 +482,15 @@ def _header_token_ok(request):
     return False
 
 
+def _public_token_full():
+    """公网 token-only 是否等同 owner（2026-12-29 审计 API-01）。
+
+    缺省 **False（只读）**；只有显式 WB_PUBLIC_TOKEN_FULL=1 才恢复旧的「公网 token=全权限」。
+    （老实现缺省 "1"，任何绕过 start_wb_api.cmd 的启动都会静默变回全权限。）
+    """
+    return os.environ.get("WB_PUBLIC_TOKEN_FULL", "0").strip() == "1"
+
+
 def is_public_request(request):
     # 2026-12-21：公网请求若携带已配对手机的设备 HMAC 证明，则视同本机可信身份，
     # 不再按公网降级。头由 wb_pubproxy 仍会设为 public；这里的证明必须经 guard 验签。
@@ -439,12 +501,11 @@ def is_public_request(request):
         pass
     if (request.headers.get(PUBLIC_HEADER) or "").strip().lower() != "public":
         return False
-    # ★ 2026-12-22 用户拍板（原话「我明明设计读取手机令牌可以获取全部权限可以 wb-coding 的」）：
-    #   手机 APP 带有效 X-WB-Token（X-WB-Token / Authorization: Bearer）从公网来 → 视同手机本人，
-    #   拿全部权限（含 wb-coding，readonly=False）。没有令牌/令牌错 → 仍然只读公网。
-    #   （12-08 加固的「public 一律降级只读」把手机令牌也挡了：手机经隧道一来 public=True → 只读。）
-    #   回退：环境变量 WB_PUBLIC_TOKEN_FULL=0 → 恢复旧「public 一律只读」。
-    if os.environ.get("WB_PUBLIC_TOKEN_FULL", "1") != "0":
+    #   2026-12-29 审计 API-01 改向：「公网带 token = 全权限」现在必须**显式开启**
+    #   （WB_PUBLIC_TOKEN_FULL=1 才恢复）。缺省 / =0（start_wb_api.cmd 固定 =0）→ 公网 token-only
+    #   一律只读：读只放 _public_read_allowed 白名单，写一律 403。别把缺省改回去——任何绕过
+    #   start_wb_api.cmd 的启动都不该静默变回全权限。
+    if _public_token_full():
         try:
             if _header_token_ok(request):
                 return False
@@ -466,6 +527,20 @@ def _public_get_allowed(request):
         return False
     p = request.path or ""
     return p in _PUBLIC_GET_EXACT or p.startswith(_PUBLIC_GET_PREFIXES)
+
+
+# 2026-12-29 审计 API-02：公网（wb_public=True）的 GET/HEAD 也只放只读白名单。
+#   放：健康 / 状态 / 模式 / 能力 / 身份 / 状态页 / 分享站 / 自动化纯文本（/fh/* 是文档化的公网摘要，?k=<token> 只读）。
+#   拒：会话、任务、图库、上传、出件箱、brief、events 等业务数据 → 403 E_READONLY，必须 owner
+#      （本机 / E2E 内层 / 已配对设备 HMAC —— is_public_request 对它们返回 False，不受影响）。
+_PUBLIC_READ_EXACT = ("/api/health", "/api/status", "/api/mode", "/api/caps", "/api/whoami",
+                      "/status", "/status.json")
+_PUBLIC_READ_PREFIXES = ("/f/", "/fh/")
+
+
+def _public_read_allowed(path):
+    p = path or ""
+    return p in _PUBLIC_READ_EXACT or p.startswith(_PUBLIC_READ_PREFIXES)
 
 
 # 2026-12-29：真实权限自检（给手机主界面显示「全部权限 / 只读」用）。
@@ -494,7 +569,8 @@ async def h_whoami(request):
     return web.json_response({"ok": True, "role": role,
                               "readonly": role != "owner",
                               "via": via, "e2e": bool(e2e),
-                              "device_id": dev_id},
+                              "device_id": dev_id,
+                              "public_token_full": _public_token_full()},
                              headers={"Cache-Control": "no-store"})
 
 
@@ -502,6 +578,18 @@ async def h_whoami(request):
 async def guard(request, handler):
     if request.method == "OPTIONS":
         return await handler(request)
+    # 2026-12-30 基准采集：公网请求的落点机房（CF-Ray 尾缀）——只记「变化」
+    # （手机走公网时才有这个头；本机直连没有。用来对照 link_check 里本机探测的 colo）
+    try:
+        _ray = (request.headers.get("cf-ray") or "").strip()
+        if _ray:
+            _colo = _ray.rsplit("-", 1)[-1]
+            if _colo and _colo != _CF_COLO["v"]:
+                _CF_COLO["v"] = _colo
+                log("公网落点变化：colo=%s path=%s" % (_colo, request.path))
+                perf("cf_colo", colo=_colo, path=request.path)
+    except Exception:
+        pass
     # 2026-12-29 E2E 网关：/e2e（密文信封）与 /e2e/pub（PC 公钥）自带协议级认证/加密，
     # 跳过静态 token 与 public 闸门；限流/大小/解密/验签由 wb_e2e 内部处理（每 IP 限流）。
     if request.path in ("/e2e", "/e2e/pub"):
@@ -520,6 +608,14 @@ async def guard(request, handler):
                                   "message": "缺少或错误的 X-WB-Token"},
                                   status=401)
     request["wb_public"] = is_public_request(request)
+    # 2026-12-29 审计 API-02：公网（wb_public=True）的 GET/HEAD 也只放只读白名单；
+    # 其余（会话/任务/图库/上传/出件箱…）一律 403，必须 owner（本机 / E2E 内层 / 设备 HMAC）。
+    if (request["wb_public"] and request.method in ("GET", "HEAD")
+            and not _public_read_allowed(request.path)):
+        log("公网拒读（未签名）：%s %s" % (request.method, request.path))
+        return web.json_response({"ok": False, "error": "E_READONLY",
+                                  "message": "公网读取需要已配对手机的设备签名（owner）"},
+                                 status=403)
     # 2026-12-28：公网只读写闸门（详见 _PUBLIC_READONLY_POSTS）。拒绝记日志，方便
     # 排查手机端是否有未签名的写请求被误伤。
     if (request["wb_public"] and request.method not in ("GET", "HEAD", "OPTIONS")
@@ -561,6 +657,42 @@ def cors_headers():
         "Access-Control-Allow-Headers": "Authorization, Content-Type, X-WB-Token, Idempotency-Key, X-WB-Device, X-WB-Ts, X-WB-Nonce, X-WB-Sig",
         "Access-Control-Max-Age": "600",
     }
+
+
+# 2026-12-30 基准采集（链路错位排查）：每个经 Cloudflare 进来的请求落一行 pub_req ——
+#   谁（CF-Connecting-IP 末段打码 / UA）、哪个入口（CF-Ray 尾缀机房 + 有没有 X-WB-Origin 公网标记）、
+#   哪条路径（含 query）、服务端耗时 ms 与状态码。
+# 只写 logs/perf-YYYYMMDD.jsonl，不参与任何判定、不改行为。
+@web.middleware
+async def pub_trace(request, handler):
+    try:
+        ray = (request.headers.get("cf-ray") or "").strip()
+    except Exception:
+        ray = ""
+    if not ray:
+        return await handler(request)
+    t0 = time.time()
+    st = None
+    try:
+        resp = await handler(request)
+        st = getattr(resp, "status", None)
+        return resp
+    finally:
+        try:
+            ua = (request.headers.get("User-Agent") or "")[:48]
+            ip = (request.headers.get("CF-Connecting-IP") or "").strip()
+            if "." in ip:
+                ip = ip.rsplit(".", 1)[0] + ".x"
+            else:
+                ip = ip[:40]
+            perf("pub_req", path=request.path,
+                 q=(request.rel_url.raw_query_string or "")[:60],
+                 m=request.method, colo=(ray.rsplit("-", 1)[-1] if ray else ""),
+                 ip=ip, ua=ua, self=(1 if "selfcheck" in ua else 0),
+                 org=(request.headers.get("X-WB-Origin") or ""),
+                 st=st, ms=int(round((time.time() - t0) * 1000)))
+        except Exception:
+            pass
 
 
 @web.middleware
@@ -631,11 +763,23 @@ async def llm_alive(session):
 
 MUTEX_NAME = "Local\\ComfyVramLock-8GB"
 
+# 单一 GPU 仲裁器（gpu_arbiter.GpuArbiter）：所有 GPU 动作的唯一租约来源。
+ARBITER = None
+ALL_MEDIA_PORTS = (8192, 8191, 8193, 8188)
+
+
+def _arb():
+    global ARBITER
+    if ARBITER is None:
+        ARBITER = gpu_arbiter.GpuArbiter(sys.modules[__name__])
+    return ARBITER
+
 
 def _smi(args, timeout=6):
     """跑 nvidia-smi，超时就返回 None（拿不到就当不安全处理，绝不无限等待）。"""
     try:
-        p = subprocess.run(["nvidia-smi"] + args, capture_output=True, timeout=timeout)
+        p = subprocess.run(["nvidia-smi"] + args, capture_output=True, timeout=timeout,
+                           creationflags=0x08000000)
         return p.stdout.decode("utf-8", "replace")
     except Exception:
         return None
@@ -696,13 +840,72 @@ def gpu_state(fresh=False):
     return out
 
 
+_GPU_PIDMEM_CACHE = {"t": 0.0, "v": {}}
+
+
+def _gpu_mem_of_pid(pid, cache_sec=3.0):
+    """指定 PID 的专用显存（MB），取不到返回 None。
+
+    为什么需要（2026-12-30 实测事故）：Windows WDDM 下 `nvidia-smi --query-compute-apps`
+    的 used_memory 全是 [N/A]（整机 used=5734MB，但 holders 每行都 N/A）→ 闸门看不到
+    8192 自己占的 5247MB，把它全算成「别人的占用」，第一张图成功后每张都 E_VRAM。
+    Windows 自带的 PDH 计数器 `\\GPU Process Memory(*)\\Dedicated Usage` 按 PID 有值
+    （实测 pid=8192 实例：加载 qwen21 时 5247MB / 整机 5734；/free 后 2249MB / 整机 2030）。
+    只取目标 PID 的那 1~2 个实例，缓存 3 秒。
+    """
+    try:
+        pid = int(pid)
+    except Exception:
+        return None
+    now = time.time()
+    cv = _GPU_PIDMEM_CACHE
+    if cv["v"] and now - cv["t"] < cache_sec and pid in cv["v"]:
+        return cv["v"][pid]
+    out = {}
+    try:
+        import win32pdh
+        a, b = win32pdh.EnumObjectItems(None, None, "GPU Process Memory", win32pdh.PERF_DETAIL_WIZARD)
+        pref = "pid_%d_" % pid
+        insts = [x for x in list(a or []) + list(b or []) if str(x).startswith(pref)]
+        if insts:
+            q = win32pdh.OpenQuery()
+            hs = []
+            for inst in insts:
+                try:
+                    hs.append((win32pdh.AddCounter(q, "\\GPU Process Memory(%s)\\Dedicated Usage" % inst), inst))
+                except Exception:
+                    pass
+            for _ in range(2):
+                try:
+                    win32pdh.CollectQueryData(q)
+                except Exception:
+                    pass
+                time.sleep(0.05)
+            best = 0
+            for h, inst in hs:
+                try:
+                    _stat, val = win32pdh.GetFormattedCounterValue(h, win32pdh.PDH_FMT_LARGE)
+                    if val and val > 0:
+                        best = max(best, int(val) // (1024 * 1024))
+                except Exception:
+                    continue
+            win32pdh.CloseQuery(q)
+            out[pid] = best
+    except Exception:
+        out = {}
+    if out:
+        cv.update({"t": now, "v": out})
+        return out.get(pid)
+    return None
+
+
 def _tasklist_running(image_names):
     """返回正在运行的进程名集合（只查指定几个，避免全量扫描）。"""
     running = set()
     for name in image_names:
         try:
             p = subprocess.run(["tasklist", "/FI", "IMAGENAME eq %s" % name, "/NH"],
-                               capture_output=True, timeout=8)
+                               capture_output=True, timeout=8, creationflags=0x08000000)
             txt = p.stdout.decode("utf-8", "replace")
             if name.lower() in txt.lower() and "no tasks" not in txt.lower():
                 running.add(name)
@@ -713,7 +916,8 @@ def _tasklist_running(image_names):
 
 def _port_listening(port):
     try:
-        p = subprocess.run(["netstat", "-ano"], capture_output=True, timeout=8)
+        p = subprocess.run(["netstat", "-ano"], capture_output=True, timeout=8,
+                           creationflags=0x08000000)
         for line in p.stdout.decode("utf-8", "replace").splitlines():
             if ":%d " % port in line and "LISTENING" in line:
                 return True
@@ -722,61 +926,109 @@ def _port_listening(port):
     return False
 
 
-def vram_check():
-    """出图前的闸门。返回 (ok, message)。
+def _vram_budget(engine):
+    """每引擎峰值预算+余量（MiB），可在 config media.vram_budget.<engine> 覆盖。"""
+    base = {"moss": (6300, 500), "qwen21": (6600, 500), "h3": (6800, 400), "text": (7400, 0)}
+    e = ((CFG.get("media") or {}).get("vram_budget") or {}).get(engine) or {}
+    pk, mg = base.get(engine, (2000, 500))
+    try:
+        return int(e.get("peak_mb") or pk), int(e.get("margin_mb") or mg)
+    except Exception:
+        return pk, mg
 
-    真正危险的不是 ComfyUI 自己占显存（它有模型缓存，属正常状态），
-    而是**别的模型进程同时占着显存**：llama-server 之类会把卡吃满，
-    再一提交就 OOM，2026-11-30 就是这么把整机拖崩的。
 
-    ★ 2026-12-03 修：以前"空闲 < 2000MB 就拒"是错的 —— MOSS 加载后自己占 ~6.2GB，
-      空闲只剩 ~1.5-1.9GB，于是**同一轮出图的第二张永远被自己拦下**
-      （日志里 20:36 那条「显存不足 1.7GB」就是它，不是浏览器/壁纸）。
-      现在先看显存持有者里有没有本机 ComfyUI 的 pid：有就说明这 6GB 是"该在的"，
-      闸门放行，只留一个 300MB 的绝对下限防真爆显存。
+def vram_gate(engine="moss"):
+    """预算式显存闸门（第一原理）。返回 (ok, message)。
+
+    旧实现「8192 的 ComfyUI PID 在持有者里就放行」是短路漏洞（审计 SW-01）：
+    它不核算 8191 残留/其它持有者。现在：
+      · 非白名单持有者（含文本进程、另一个 ComfyUI、其它 CUDA 程序）占的显存一律扣除；
+      · 允许集合 = 本次目标实例自己的 PID（8192 或 8191）；但它只有
+        「同一引擎已驻留」或「实例空载（<900MB）」时才算无害；否则先 /free（由 arbiter 做）；
+      · 可支配 = total - 非白名单占用；要求 >= 峰值 + 余量（已驻留时只要求 300MB 余量）；
+      · nvidia-smi 失败 / 文本进程在跑 -> 拒绝（fail-closed）。
     """
+    if engine == "text":
+        need, _ = _vram_budget("text")
+        st = gpu_state(fresh=True)
+        if st is None:
+            return False, "读不到显存状态（nvidia-smi 无响应），拒绝加载文本模型"
+        used, total, _holders = st
+        avail = total - used
+        if avail < need:
+            return False, ("文本模型需要约 %.1fGB 可用显存，现在只有 %.1fGB（总 %dMB，已用 %dMB）；"
+                           "可能有别的程序占着 GPU。" % (need / 1024.0, avail / 1024.0, total, used))
+        return True, "可支配 %.1fGB / 需要 %.1fGB（text）" % (avail / 1024.0, need / 1024.0)
     st = gpu_state(fresh=True)
     if st is None:
-        return False, ("读不到显存状态（nvidia-smi 无响应或超时）。为安全起见拒绝出图，"
+        return False, ("读不到显存状态（nvidia-smi 无响应或超时）。为安全起见拒绝加载，"
                        "请确认显卡驱动没被卡住后重试。")
     used, total, holders = st
-    free = total - used
-
-    # 1) 文本模型在跑 → 拒绝
     if CFG["comfy"].get("block_llm_process", True):
-        busy = _tasklist_running(["llama-server.exe", "llama-cli.exe", "llama-completion.exe", "strata.exe", "strata-vision.exe"])
+        busy = _tasklist_running(["llama-server.exe", "llama-cli.exe", "llama-completion.exe",
+                                  "strata.exe", "strata-vision.exe"])
         if busy:
-            return False, ("文本模型进程正在占用显存（%s）。8GB 显存的机器上出图和文本模型"
-                           "不能同时跑 —— 2026-11-30 就是这么崩的。请先执行 stop_llm.cmd，"
-                           "或改用 CPU 模式（start_llm_cpu.cmd）。" % ", ".join(sorted(busy)))
+            return False, ("文本模型进程正在占用显存（%s）。8GB 显存的机器上出图/视频和文本模型"
+                           "不能同时跑 —— 2026-11-30 就是这么崩的。" % ", ".join(sorted(busy)))
+    port = 8191 if engine == "h3" else 8192
+    own_pid = _port_pid(port)
+    own = {str(own_pid)} if own_pid else set()
+    own_used = 0
+    other_used = 0
+    for h in holders:
+        pid = str(h[0])
+        try:
+            um = int(float(str(h[2]).strip()))
+        except Exception:
+            um = 0
+        if pid in own:
+            own_used += um
+        else:
+            other_used += um
+    if own_pid and own_used == 0:
+        # WDDM 上 nvidia-smi 的 per-process 显存是 [N/A]（上面 um=0）→ own_used 恒 0：
+        # 既认不出「模型已驻留」，也认不出「自己占的内存可复用」→ 第一张成功后每张 E_VRAM。
+        try:
+            own_used = int(_gpu_mem_of_pid(int(own_pid)) or 0)
+        except Exception:
+            own_used = 0
+    # used 含桌面/浏览器等非 compute 占用；只把目标实例自己的占用当作「可复用」
+    non_own = max(0, used - own_used)
+    avail_mb = total - non_own
+    avail_mb = max(0, min(total, avail_mb))
+    arb = ARBITER
+    # 驻留标记必须由实测背书：目标实例此刻真的占着 >=1500MB 才算「同引擎模型已驻留」；
+    # 进程崩了/被外部 /free 掉/换了模型时，旧的 _resident 不能让闸门只要求 300MB（红队 C2）。
+    _peak_for_res, _ = _vram_budget(engine)
+    # 阈值取峰值的 60%（2026-12-30 实测：qwen21 真加载后 own_used=5247MB，只占峰值预算 6600 的
+    # 79.5% —— 原 80% 阈值把「真在卡上」误判成「没驻留」，已驻留的重载被按待加载要 6.9GB 拒掉）。
+    # /free 后的 ~2GB 缓存、H3 空载 ~1GB，都在 60% 以下，区分度仍够。
+    _res_threshold = max(1500, int(_peak_for_res * 0.6))
+    resident = bool(arb is not None and getattr(arb, "_resident", None) == engine
+                    and own_used >= _res_threshold)
+    peak, margin = _vram_budget(engine)
+    # 目标实例「空载」阈值：/free 后 ComfyUI 进程仍缓存 ~2.2GB（整机 2030MB 里大部分是它），
+    # 所以阈值放到峰值的一半（qwen21 3300 / moss 3150 / h3 3600）：
+    # 真驻留旧模型（>5GB）仍会被拦；/free 后的缓存不算「旧模型」。
+    _idle_limit = max(1200, int(peak * 0.5))
+    if not resident and own_used > _idle_limit:
+        return False, ("目标影像实例（:%d）仍占用 %dMB 显存（/free 未生效或驻留了上一个模型），"
+                       "拒绝再加载一个模型" % (int(port), own_used))
+    need = 300 if resident else (peak + margin)
+    if avail_mb < need:
+        return False, ("显存预算不足：可支配 %.1fGB（总 %dMB，非目标占用 %dMB，目标实例占用 %dMB）"
+                       " / 需要 %.1fGB（%s 峰值预算 %dMB + 余量 %dMB）。"
+                       "先停掉占显存的程序（其它 ComfyUI、浏览器硬件加速、动态壁纸）。"
+                       % (avail_mb / 1024.0, total, non_own, own_used, need / 1024.0,
+                          engine, peak, margin))
+    return True, ("可支配 %.1fGB / 需要 %.1fGB（%s %s）"
+                  % (avail_mb / 1024.0, need / 1024.0, engine,
+                     "已驻留" if resident else "待加载"))
 
-    # 2) 另一个 ComfyUI 实例在跑 → 拒绝（沿用 <COMFYUI_DIR>\vram_lock.py 的规则）
-    other_port = int(CFG["comfy"].get("block_other_comfy_port", 8191))
-    if other_port and _port_listening(other_port):
-        return False, ("另一个 ComfyUI 实例（端口 %d）在跑，两个实例抢显存会 OOM。"
-                       "先停掉它再出图。" % other_port)
 
-    # 3) 显存被"本机 ComfyUI 自己"占着 → 这是正常状态，放行（见 docstring）
-    try:
-        comfy_port = int(CFG["comfy"]["base"].rstrip("/").rsplit(":", 1)[-1])
-    except Exception:
-        comfy_port = 8192
-    comfy_pid = _port_pid(comfy_port)
-    holder_pids = {str(h[0]) for h in holders}
-    if comfy_pid is not None and str(comfy_pid) in holder_pids:
-        if free < 300:
-            return False, ("显存被 ComfyUI 占着且只剩 %.0fMB，可能还有别的程序在挤。"
-                           "先关掉浏览器的硬件加速/动态壁纸再试。" % free)
-        return True, "ComfyUI(pid %d) 已持有显存，空闲 %.1fGB 属正常" % (
-            comfy_pid, free / 1024.0)
-
-    # 4) 绝对下限：没有自己的 ComfyUI 占显存时，要留够加载模型的空间
-    need = int(CFG["comfy"].get("min_free_vram_mb", 2000))
-    if free < need:
-        return False, ("显存不足：空闲 %.1fGB / 需要 %.1fGB。先关掉占显存的程序"
-                       "（浏览器硬件加速、动态壁纸 wallpaper64.exe 也在吃显存）再出图。"
-                       % (free / 1024.0, need / 1024.0))
-    return True, "空闲 %.1fGB / 下限 %.1fGB" % (free / 1024.0, need / 1024.0)
+def vram_check(engine="moss"):
+    """兼容旧调用名：返回 (ok, message)。"""
+    return vram_gate(engine)
 
 
 def _mutex_acquire():
@@ -790,7 +1042,11 @@ def _mutex_acquire():
         h = k32.CreateMutexW(None, True, MUTEX_NAME)
         if not h:
             return None
-        if k32.WaitForSingleObject(ctypes.c_void_p(h), 0) == 0x00000000:
+        rc = k32.WaitForSingleObject(ctypes.c_void_p(h), 0)
+        if rc in (0x00000000, 0x00000080):      # WAIT_OBJECT_0 / WAIT_ABANDONED
+            if rc == 0x00000080:
+                # 前一个持有者崩溃未 Release：我们已成为属主，必须 Release 归还
+                log("命名互斥体处于 abandoned 状态：视为已获取（前一持有者异常退出）")
             return (ctypes, k32, ctypes.c_void_p(h))
         k32.CloseHandle(ctypes.c_void_p(h))
         return None
@@ -812,16 +1068,101 @@ def _mutex_release(handle):
 
 # ---------------------------------------------------------------- 出图
 
-def _apply_lora(w, lcfg):
-    """把默认 LoRA 插到 UNET 和它的下游之间（MOSS 图上是 1 → 12 → 7）。
+def _accel_cfg():
+    """蒸馏加速 LoRA 配置；没开（或没写名字）就返回 None。"""
+    a = (CFG.get("defaults") or {}).get("accel") or {}
+    if not a.get("enabled") or not (a.get("name") or "").strip():
+        return None
+    return a
 
-    返回是否真的插进去了；返回 False 时整张图跟原来一模一样。
-    用 max(节点号)+1 生成新节点号，模板以后加节点也不会撞号。
+
+def _accel_for(job):
+    """按请求取本次真正要用的 accel 配置（draft=True 时换成草案 LoRA）。
+
+    2026-12-29：3 步草案（akhaliq lora_3step）只在「批量抽卡先出预览」时用，
+    正式图仍走 accel 本体（4 步）。返回处理后的 accel dict（可能换过 name/steps）。
     """
-    if not lcfg.get("enabled"):
-        return False
-    name = (lcfg.get("name") or "").strip()
-    if not name:
+    a = _accel_cfg()
+    if not a:
+        return None
+    if isinstance(job, dict) and job.get("draft"):
+        dd = a.get("draft") or {}
+        if (dd.get("name") or "").strip():
+            a = dict(a)
+            a["name"] = dd["name"]
+            a["steps"] = int(dd.get("steps") or 3)
+    return a
+
+
+def _effective_image_params(steps, cfg, draft=False):
+    """加速开着时把步数/CFG 拉到 DMD 口径（2026-12-29 实测）。
+
+    DMD 是蒸馏模型：CFG 必须 1（>1 会过曝发灰），8 步最佳。但手机 UI 的高级
+    默认写着 28 步 / CFG 4.5（APK 里的常量）——所以步数取「1..12 照用，>12
+    视为没动高级 → 用 accel.steps」，CFG 一律 1.0。返回 (steps, cfg)。
+    draft=True：忽略请求步数，直接用草案档（3 步）。
+    """
+    a = _accel_for({"draft": draft})
+    if not a:
+        return steps, cfg
+    try:
+        st = int(steps)
+    except Exception:
+        st = 0
+    if draft:
+        st = int(a.get("steps") or 3)
+    elif st < 1 or st > 12:
+        st = int(a.get("steps") or 8)
+    try:
+        cc = float(a.get("cfg", 1.0))
+    except Exception:
+        cc = 1.0
+    return st, cc
+
+
+def _bypass_slg(w):
+    """把 SkipLayerGuidanceDiTSimple（模板节点 8）从链路里摘掉，上下游直连。
+
+    加速模式（8 步 + CFG1）下它没正收益，却多跑一倍采样：同条件实测
+    带 SLG 40s / 不带 15s。找不到节点就什么都不做（返回 False）。
+    """
+    for nid in list(w.keys()):
+        node = w.get(nid) or {}
+        if node.get("class_type") != "SkipLayerGuidanceDiTSimple":
+            continue
+        up = (node.get("inputs") or {}).get("model")
+        for other in w.values():
+            if other is node:
+                continue
+            inp = other.get("inputs") or {}
+            for k, v in list(inp.items()):
+                if isinstance(v, list) and len(v) == 2 and str(v[0]) == str(nid):
+                    inp[k] = up
+        del w[nid]
+        return True
+    return False
+
+
+def _apply_lora(w, lcfg, accel=None, extra=None):
+    """把 LoRA 链插到 UNET 和它的下游之间（MOSS 图上是 1 → 12 → 13 → 7）。
+
+    链顺序：accel（蒸馏加速）在前、角色 LoRA 在后（与 2026-12-29 A/B 实测一致）。
+    返回角色 LoRA 是否真的插进去了（决定 trigger 词要不要自动加）；
+    只开了 accel 时返回 False，但 accel 节点照样接上了。
+    """
+    chain = []
+    if accel and (accel.get("name") or "").strip():
+        chain.append(((accel.get("name") or "").strip(), float(accel.get("strength", 1.0))))
+    if extra is not None:
+        # 2026-12-29：显式 loras 列表只挂加速 + 用户选的 LoRA，不再套旧的默认角色 LoRA
+        for it in extra:
+            chain.append((it["name"], float(it.get("strength", 1.0))))
+        char_on = bool(extra)
+    else:
+        char_on = bool(lcfg.get("enabled") and (lcfg.get("name") or "").strip())
+        if char_on:
+            chain.append(((lcfg.get("name") or "").strip(), float(lcfg.get("strength", 0.6))))
+    if not chain:
         return False
     unet_id = None
     for nid, node in w.items():
@@ -831,24 +1172,27 @@ def _apply_lora(w, lcfg):
     if not unet_id:
         return False
     nums = [int(k) for k in w if str(k).isdigit()]
-    lora_id = str((max(nums) if nums else 0) + 1)
-    w[lora_id] = {
-        "class_type": "LoraLoaderModelOnly",
-        "inputs": {
-            "lora_name": name,
-            "strength_model": float(lcfg.get("strength", 0.6)),
-            "model": [unet_id, 0],
-        },
-    }
-    # 所有原来吃 UNET 的输入改吃 LoRA 输出（跳过 LoRA 自己，否则会自环）
+    nxt = (max(nums) if nums else 0) + 1
+    src = unet_id
+    new_ids = []
+    for name, strength in chain:
+        nid = str(nxt)
+        nxt += 1
+        new_ids.append(nid)
+        w[nid] = {
+            "class_type": "LoraLoaderModelOnly",
+            "inputs": {"lora_name": name, "strength_model": strength, "model": [src, 0]},
+        }
+        src = nid
+    # 所有原来吃 UNET 的输入改吃链尾（跳过新建的 LoRA 节点，否则会自环）
     for nid, node in w.items():
-        if nid == lora_id:
+        if nid in new_ids:
             continue
         inputs = node.get("inputs") or {}
         for k, v in list(inputs.items()):
             if isinstance(v, list) and len(v) == 2 and str(v[0]) == str(unet_id) and v[1] == 0:
-                inputs[k] = [lora_id, 0]
-    return True
+                inputs[k] = [src, 0]
+    return char_on
 
 
 def _with_trigger(text, lcfg):
@@ -861,7 +1205,30 @@ def _with_trigger(text, lcfg):
     return trig + ", " + text
 
 
+def _moss_lora_name_ok(name):
+    """MOSS 旧字段 lora.name 的白名单校验（红队 P1：旧实现把 body.lora.name 原样写进工作流）。"""
+    n = media_gen._clean_lora_name(name)
+    if not n or n != name:
+        return False
+    try:
+        d = CFG.get("defaults") or {}
+        allowed = set()
+        for x in ((d.get("lora") or {}).get("name"),):
+            if x:
+                allowed.add(str(x))
+        if n in allowed:
+            return True
+        return bool(media_gen._lora_exists(sys.modules[__name__], "moss", n))
+    except Exception:
+        return False
+
+
 def build_workflow(job):
+    eng = job.get("engine") or "moss"
+    if eng == "qwen21":
+        return media_gen.build_qwen_workflow(sys.modules[__name__], job)
+    if eng == "h3":
+        return media_gen.build_h3_workflow(sys.modules[__name__], job)
     tpl = json.loads((ROOT / CFG["comfy"]["workflow"]).read_text(encoding="utf-8"))
     d = CFG["defaults"]
     w = json.loads(json.dumps(tpl))
@@ -871,7 +1238,22 @@ def build_workflow(job):
         lcfg.update(ov)          # 单张覆盖：{"strength":0.8} 或 {"enabled":false}
     elif ov is False:
         lcfg["enabled"] = False
-    lora_on = _apply_lora(w, lcfg)
+    extra = job.get("loras") if isinstance(job.get("loras"), list) else None
+    if extra is not None:
+        # 用户显式列表里若仍有 Malfoid，继续加回它的触发词；没有就不加
+        _has_malf = any("malfoid" in str(x.get("name") or "").lower() for x in extra)
+        lcfg = {"enabled": False, "trigger": ("M4lfoid" if _has_malf else "")}
+        for _it in extra:
+            _nm = _it.get("name") if isinstance(_it, dict) else _it
+            if not _moss_lora_name_ok(str(_nm or "")):
+                raise media_gen.MediaError("E_LORA", "MOSS LoRA 不在白名单：%s" % (_nm,))
+    _ln = str(lcfg.get("name") or "").strip()
+    if _ln and not _moss_lora_name_ok(_ln):
+        raise media_gen.MediaError("E_LORA", "MOSS LoRA 不在白名单：%s" % _ln)
+    acc = _accel_for(job)
+    lora_on = _apply_lora(w, lcfg, acc, extra=extra)
+    if acc:
+        _bypass_slg(w)
     # 节点号与 moss-image-8gb-api.json 一致：4=正提示 5=负提示 6=尺寸 7=shift 9=采样器
     w["4"]["inputs"]["text"] = _with_trigger(job["prompt"], lcfg) if lora_on else job["prompt"]
     w["5"]["inputs"]["text"] = job["negative"]
@@ -918,37 +1300,89 @@ def model_version():
         return ""
 
 
-async def run_image_job(job):
-    base = CFG["comfy"]["base"]
-    timeout = CFG["comfy"].get("timeout_sec", 600)
-    client_id = uuid.uuid4().hex
-    t0 = time.time()
-    # 显存闸门 + 互斥体：拿不到锁就退回去，别硬上
-    ok, msg = vram_check()
-    if not ok:
-        job["state"] = "error"
-        job["error"] = msg
-        job["finished"] = time.time()
-        log("job %s 被显存闸门拦下：%s" % (job["id"], msg))
-        return
-    mutex = _mutex_acquire()
-    if mutex is None:
-        job["state"] = "error"
-        job["error"] = ("拿不到显存互斥体 %s —— 说明另一个 ComfyUI 实例/看门狗正在跑，"
-                         "等它结束再试。" % MUTEX_NAME)
-        job["finished"] = time.time()
-        log("job %s 互斥体冲突" % job["id"])
-        return
+async def _cancel_media_prompt(engine, job):
+    """取消/超时/失败后的 GPU 清理（I4）：让 ComfyUI 停止该 prompt，并 /free 目标实例。
+
+    必须在释放独占租约之前调用（run_image_job 的 finally 内）。
+    """
+    mod = sys.modules[__name__]
+    pid = job.get("prompt_id")
+    if engine == "h3":
+        base = (((CFG.get("media") or {}).get("h3") or {}).get("base") or "http://127.0.0.1:8191")
+    else:
+        base = CFG["comfy"]["base"]
+    gone = False
+    if pid:
+        try:
+            gone = await media_gen.cancel_prompt(mod, base, pid, timeout=20)
+        except Exception as e:
+            log("cancel_prompt(%s) 异常：%r" % (pid, e))
     try:
-        ok2, msg2 = vram_check()
-        if not ok2:
-            job["state"] = "error"
-            job["error"] = msg2
-            job["finished"] = time.time()
-            return
-        await _comfy_run(job, base, timeout, client_id, t0)
-    finally:
-        _mutex_release(mutex)
+        await media_gen.free_engine(mod, base, timeout=30)
+    except Exception as e:
+        log("free_engine(%s) 异常：%r" % (base, e))
+    job["_cleanup"] = {"prompt_gone": bool(gone) if pid else True}
+    if pid and not gone:
+        log("job %s prompt %s 未能确认终止；下一次加载前 arbiter 会做预算/释放校验"
+            % (job.get("id"), pid))
+
+
+async def run_image_job(job):
+    """单条影像 job 的完整执行（GpuArbiter 独占租约内）：ensure -> 提交/等待 -> 清理。"""
+    engine = job.get("engine") or "moss"
+    lease_engine = engine if engine in gpu_arbiter.MEDIA_ENGINES else "moss"
+    arb = _arb()
+    try:
+        async with arb.media_lease(lease_engine, owner=str(job.get("id") or "?")):
+            try:
+                await arb.ensure_engine(lease_engine)
+            except gpu_arbiter.GpuError as e:
+                job.update({"state": "error", "error": e.message, "error_code": e.code,
+                            "message": "失败", "finished": time.time()})
+                _persist(job)
+                log("job %s 引擎准备失败（%s）：%s" % (job.get("id"), e.code, e.message))
+                arb.note_job_result(lease_engine, False)
+                return
+            try:
+                if engine == "h3":
+                    await media_gen.run_h3(sys.modules[__name__], job)
+                    return
+                base = CFG["comfy"]["base"]
+                timeout = CFG["comfy"].get("timeout_sec", 600)
+                client_id = uuid.uuid4().hex
+                t0 = time.time()
+                if engine == "qwen21":
+                    try:
+                        await media_gen.prepare_qwen(sys.modules[__name__], job)
+                    except media_gen.MediaError as e:
+                        job.update({"state": "error", "error": e.message, "message": "失败",
+                                    "finished": time.time()})
+                        _persist(job)
+                        log("job %s 参照图准备失败: %s" % (job["id"], e.message))
+                        return
+                    try:
+                        timeout = max(timeout, int((CFG.get("media") or {}).get("qwen", {}).get("timeout_sec") or 1200))
+                    except Exception:
+                        timeout = max(timeout, 1200)
+                await _comfy_run(job, base, timeout, client_id, t0)
+            except asyncio.CancelledError:
+                if job.get("state") != "done":
+                    job.update({"state": "error", "error": "已停止", "message": "已停止",
+                                "finished": time.time()})
+                    _persist(job)
+                raise
+            finally:
+                if job.get("state") != "done":
+                    try:
+                        await _cancel_media_prompt(lease_engine, job)
+                    except Exception as e:
+                        log("job %s GPU 清理异常：%r" % (job.get("id"), e))
+                arb.note_job_result(lease_engine, job.get("state") == "done")
+    except gpu_arbiter.GpuBusy as e:
+        job.update({"state": "error", "error": e.message, "error_code": e.code,
+                    "message": "失败", "finished": time.time()})
+        _persist(job)
+        log("job %s 拿不到 GPU 租约：%s" % (job.get("id"), e.message))
 
 
 async def _comfy_run(job, base, timeout, client_id, t0):
@@ -1033,7 +1467,11 @@ async def _await_ws(session, base, client_id, pid, job, timeout):
                 msg = await asyncio.wait_for(ws.receive(), timeout=10)
             except asyncio.TimeoutError:
                 continue
+            if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING,
+                            aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                break                      # WS 断了立刻转 history 轮询，不空转到 timeout（MA-06）
             if msg.type != aiohttp.WSMsgType.TEXT:
+                await asyncio.sleep(0.05)
                 continue
             try:
                 d = json.loads(msg.data)
@@ -1095,7 +1533,8 @@ async def _history_images(session, base, pid, job):
 def _port_pid(port):
     """返回监听该端口的 PID（取不到返回 None）。"""
     try:
-        p = subprocess.run(["netstat", "-ano"], capture_output=True, timeout=10)
+        p = subprocess.run(["netstat", "-ano"], capture_output=True, timeout=10,
+                           creationflags=0x08000000)
         for line in p.stdout.decode("utf-8", "replace").splitlines():
             if ":%d " % port in line and "LISTENING" in line:
                 parts = line.split()
@@ -1106,10 +1545,33 @@ def _port_pid(port):
     return None
 
 
+KILLABLE_IMAGES = frozenset({"llama-server.exe", "llama-cli.exe", "llama-completion.exe",
+                             "strata.exe", "strata-vision.exe"})
+
+
+def _image_of_pid(pid):
+    """PID 的镜像名（小写）；取不到返回空串。用于停止前身份校验，避免误杀。"""
+    try:
+        p = subprocess.run(["tasklist", "/FI", "PID eq %s" % int(pid), "/NH"],
+                           capture_output=True, timeout=8, creationflags=0x08000000)
+        low = p.stdout.decode("utf-8", "replace").lower()
+        for name in ("strata-vision.exe", "strata.exe", "llama-server.exe", "llama-cli.exe",
+                     "llama-completion.exe", "python.exe", "pythonw.exe"):
+            if name in low:
+                return name
+    except Exception:
+        pass
+    return ""
+
+
 def _kill_image(name):
     killed = []
+    if str(name).lower() not in KILLABLE_IMAGES:
+        log("拒绝按镜像名停未知进程：%s" % name)
+        return killed
     try:
-        p = subprocess.run(["taskkill", "/IM", name, "/F"], capture_output=True, timeout=20)
+        p = subprocess.run(["taskkill", "/IM", name, "/F", "/T"], capture_output=True, timeout=20,
+                           creationflags=0x08000000)
         txt = p.stdout.decode("utf-8", "replace")
         if "SUCCESS" in txt.upper():
             killed.append(name)
@@ -1133,7 +1595,7 @@ def _start_detached(cmd_path):
             'start /b cmd /c ""%s""' % cmd_path,
             shell=True, cwd=str(ROOT),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=30)
+            stderr=subprocess.DEVNULL, timeout=30, creationflags=0x08000000)
         return True
     except Exception as e:
         log("启动 %s 失败：%r" % (cmd_path, e))
@@ -1448,7 +1910,18 @@ def model_inventory():
 
 
 async def h_models(request):
-    return web.json_response(model_inventory())
+    inv = model_inventory()
+    try:
+        inv["image_models"] = media_gen.image_models(sys.modules[__name__])
+    except Exception as e:
+        log("附加 image_models 失败：%r" % (e,))
+    return web.json_response(inv)
+
+
+async def h_image_models(request):
+    d = {"ok": True}
+    d.update(media_gen.image_models(sys.modules[__name__]))
+    return web.json_response(d)
 
 
 async def h_models_switch(request):
@@ -1597,52 +2070,22 @@ def _blocking_prestop(spec):
     stopped = []
     for name in spec.get("stop_images") or []:
         stopped += _kill_image(name)
+    allowed = {str(x).lower() for x in (spec.get("stop_images") or [])}
+    allowed |= {"python.exe", "pythonw.exe"}
     for port in spec.get("stop_ports") or []:
         pid = _port_pid(int(port))
         if pid:
+            img = _image_of_pid(pid)
+            if img not in allowed:
+                log("端口 %s 的 pid=%s 镜像=%r 不在可停名单，拒绝误杀" % (port, pid, img))
+                continue
             try:
-                subprocess.run(["taskkill", "/PID", str(pid), "/F"],
-                               capture_output=True, timeout=20)
+                subprocess.run(["taskkill", "/PID", str(pid), "/F", "/T"],
+                               capture_output=True, timeout=20, creationflags=0x08000000)
                 stopped.append("pid %d(:%s)" % (pid, port))
             except Exception:
                 pass
     return stopped
-
-
-_SWITCH_LOCK = {"lock": None}
-
-
-def _get_switch_lock():
-    """全局切换锁：避免 /api/image 与 /api/mode 同时触发造成双切换。
-
-    2026-12-02 实测：今天 46 次切换发起只有 34 次完成，12 次是重复发起，
-    每次多花约 26 秒（还会多启动一遍 ComfyUI → 实例/页面堆积）。
-    """
-    if _SWITCH_LOCK["lock"] is None:
-        _SWITCH_LOCK["lock"] = asyncio.Lock()
-    return _SWITCH_LOCK["lock"]
-
-
-async def comfy_free():
-    """让 ComfyUI 卸载模型、释放显存，但**保留进程**。
-
-    2026-12-02 实测：出图后 6242 MiB → /free 后 962 MiB，0.0 秒释放 5280 MiB。
-    这样切回文本时不用杀 ComfyUI 进程，避免反复起停（用户反馈"浏览器开太多 comfyui"）。
-    """
-    try:
-        async with aiohttp.ClientSession() as s:
-            up, _ = await comfy_alive(s)
-            if not up:
-                return {"ok": True, "skipped": "ComfyUI 没在跑，无需卸载"}
-            async with s.post(CFG["comfy"]["base"].rstrip("/") + "/free",
-                              json={"unload_models": True, "free_memory": True},
-                              timeout=aiohttp.ClientTimeout(total=120)) as r:
-                txt = await r.text()
-                log("ComfyUI /free 已卸载模型（HTTP %s）" % r.status)
-                return {"ok": r.status < 300, "status": r.status, "body": txt[:200]}
-    except Exception as e:
-        log("ComfyUI /free 失败：%r" % e)
-        return {"ok": False, "error": repr(e)}
 
 
 def _phase(text, pct=None, detail=None):
@@ -1673,135 +2116,16 @@ def _vram_brief():
         return ""
 
 
-async def switch_mode(mode):
-    """在「出图」和「文本」两种模式之间切换。
+async def switch_mode(mode, engine=None, reason="switch_mode"):
+    """四模型工作区切换（text / image，image 可带 engine=moss|qwen21|h3）。
 
-    2026-12-02 新版策略（ComfyUI 常驻）：
-      · 切 text ：先 POST /free 卸掉 ComfyUI 的模型（进程留着），再起 llama
-      · 切 image：停 llama；ComfyUI 若已在跑就直接复用，不再启动进程
-    两个进程可以共存，只有模型不能同时占显存。
+    真正的互斥、显存预算、释放/拉起、状态发布都在 gpu_arbiter.GpuArbiter。
+    保留本函数名与返回形状，供旧调用点/测试兼容。
     """
     modes = CFG.get("modes") or {}
-    spec = modes.get(mode)
-    if not spec:
+    if mode not in modes:
         return {"ok": False, "error": "E_MODE", "message": "未知模式 %s" % mode}
-
-    lock = _get_switch_lock()
-    if lock.locked():
-        # 已经在切了：等它完成，别叠加一次（双切换是今天 12 次浪费的根源）
-        log("模式切换请求排队等待（已有切换在进行）")
-    async with lock:
-        return await _switch_mode_locked(mode, spec)
-
-
-async def _switch_mode_locked(mode, spec):
-    # ★ 进锁后**重新确认**：并发请求排队进来时，前一个可能已经切好了。
-    #   不重新检查的话，后面每个请求都会再走一遍切换流程（实测 3 个并发请求
-    #   在日志里留下 4 次「模式切换 -> image」，就是今天 46 发起/34 完成的成因）。
-    #
-    #   ⚠ 判据必须分模式（2026-12-02 踩过）：
-    #     · image 就绪 = ComfyUI 在跑 **且 llama 已停**（否则显存被占，出图必被闸门拒）
-    #     · text  就绪 = llama 在跑（此时 ComfyUI 的模型必然已卸，显存放得下）
-    #   只判「comfy 在跑」就早退，会出现"以为切好了，结果 503"。
-    async with aiohttp.ClientSession() as s:
-        c_up, _ = await comfy_alive(s)
-        l_up, _ = await llm_alive(s)
-    skip = (c_up and not l_up) if mode == "image" else bool(l_up)
-    if skip:
-        log("模式切换 -> %s : 已就绪，跳过（并发请求复用）" % mode)
-        return {"ok": True, "mode": mode, "stopped": [], "reused": True,
-                "skipped": True, "message": "%s 模式已就绪" % mode}
-
-    _phase("停止占用显存的进程", 8, _vram_brief())
-    stopped = await asyncio.to_thread(_blocking_prestop, spec)
-
-    # ① 切回文本：卸掉 ComfyUI 的模型给 llama 腾显存（不杀进程）
-    freed = None
-    if spec.get("free_comfy"):
-        _phase("让 ComfyUI 卸载 MOSS 权重（释放显存）", 20, _vram_brief())
-        r = await comfy_free()
-        freed = r
-        if r.get("skipped"):
-            _phase("ComfyUI 没在跑，跳过卸载", 35, _vram_brief())
-        elif r.get("ok"):
-            _phase("MOSS 权重已卸载，显存已释放", 35, _vram_brief())
-        else:
-            log("警告：ComfyUI 卸模型失败，显存可能不够（%s）" % r.get("error"))
-            _phase("卸载失败，继续尝试（可能显存不足）", 35, str(r.get("error"))[:60])
-        await asyncio.sleep(3)
-
-    await asyncio.sleep(1)
-
-    _phase("校验可用内存", 40)
-    ram = await asyncio.to_thread(ram_free_mb)
-    need_ram = int(spec.get("min_free_ram_mb", 0))
-    if ram is not None and need_ram and ram < need_ram:
-        return {"ok": False, "error": "E_RAM",
-                "message": "切换到 %s 模式前需要至少 %dMB 可用内存，现在只有 %dMB。"
-                           "先关掉占内存的程序（浏览器标签页、另一个模型进程）。"
-                           % (mode, need_ram, ram),
-                "stopped": stopped, "comfy_free": freed}
-
-    # ② 目标进程已在跑就复用（image 模式尤其重要：不再重复启动 ComfyUI）
-    reuse = False
-    async with aiohttp.ClientSession() as s:
-        if spec.get("probe") == "comfy":
-            already, _ = await comfy_alive(s)
-        else:
-            already, _ = await llm_alive(s)
-    if already and spec.get("reuse_if_up"):
-        reuse = True
-        _phase("ComfyUI 已在运行，直接复用（不重启进程）", 70)
-        log("模式切换 -> %s : 进程已在运行，直接复用（不重启）" % mode)
-
-    if not reuse:
-        label = "启动 Qwen 文本模型（读取 17.6GB 权重）" if mode == "text" \
-            else "启动 ComfyUI"
-        _phase(label, 45)
-        ok_start = await asyncio.to_thread(_start_detached, str(ROOT / spec["start"]))
-        if not ok_start:
-            return {"ok": False, "error": "E_START", "message": "启动脚本执行失败",
-                    "stopped": stopped, "comfy_free": freed}
-
-    wait = int(spec.get("wait_sec", 300))
-    deadline = time.time() + wait
-    ready = False
-    _t_start = time.time()
-    last_pct = 45 if not reuse else 70
-    while time.time() < deadline:
-        await asyncio.sleep(1.5)      # 1.5 秒探一次，进度条更顺滑
-        if spec.get("probe") == "comfy":
-            async with aiohttp.ClientSession() as s:
-                up, _ = await comfy_alive(s)
-        else:
-            async with aiohttp.ClientSession() as s:
-                up, _ = await llm_alive(s)
-        el = time.time() - _t_start
-        if up:
-            ready = True
-            break
-        # 估个百分比往前爬（不虚报：最高 95%，真正就绪才 100%）
-        # 用实测耗时做基准：切文本约 15s（读 17.6GB 权重），切出图约 8s。
-        # 之前拿 wait*0.15 当基准（text 的 wait=900 → 135s），8 秒才爬 3%，看着像卡死。
-        expect = 15.0 if mode == "text" else 8.0
-        pct = last_pct + (50.0 / expect) * 1.5      # 每轮询（约 1.5s）爬的量
-        if pct > 95:
-            pct = 95
-        if pct > last_pct:
-            last_pct = pct
-        _phase("%s · 已等 %.0fs" % (
-            "等待 Qwen 就绪" if mode == "text" else "等待 ComfyUI 就绪", el),
-            last_pct, _vram_brief())
-    if ready:
-        _phase("就绪", 100, _vram_brief())
-    else:
-        _phase("启动超时", 95, "看 logs/ 下对应日志")
-    log("模式切换 -> %s : ready=%s 复用=%s (耗时 %.0fs, 停了 %s)" %
-        (mode, ready, reuse, wait - max(0, deadline - time.time()), ", ".join(stopped) or "无"))
-    return {"ok": ready, "mode": mode, "stopped": stopped, "reused": reuse,
-            "comfy_free": freed,
-            "message": ("%s 模式就绪" % mode) if ready else
-                       ("%s 模式启动超时（%d 秒），看 logs/ 下对应日志" % (mode, wait))}
+    return await _arb().switch(mode, engine=engine, reason=reason)
 
 
 # ---------------------------------------------------------------- HTTP 接口
@@ -1821,7 +2145,6 @@ MODE_STATE = {
     "error": None,
     "last_stopped": [],
 }
-_MODE_TASK = {"task": None}
 # 切换卡死判定：超过这个秒数还停在 switching，就当作失败并解锁
 def env_int(name, default):
     """读整数环境变量；变量不存在、是空串或不是数字都用默认值。
@@ -1874,7 +2197,7 @@ def patch_proactor_accept():
             if sslcontext is not None:
                 return _orig(self, protocol_factory, sock, sslcontext=sslcontext, server=server,
                              backlog=backlog, ssl_handshake_timeout=ssl_handshake_timeout)
-            state = {"fails": 0}
+            state = {"fails": 0, "last_err": 0.0}
 
             def loop(f=None):
                 try:
@@ -1900,6 +2223,7 @@ def patch_proactor_accept():
                     return
                 except Exception as exc:            # 其它异常也不能把监听 socket 关掉
                     state["fails"] += 1
+                    state["last_err"] = time.monotonic()
                     log("accept 异常（%r），监听 socket 保留，1s 后重试" % (exc,))
                     self.call_later(1.0, loop)
                     return
@@ -1928,11 +2252,18 @@ def _mode_snapshot():
     # 卡死自愈：切换超过 MODE_STUCK_SEC 还没结束，判定为失败并解锁，
     # 否则 mode 会永远停在 switching，之后的切换请求全被拒（死锁）。
     if st["mode"] == "switching" and elapsed > MODE_STUCK_SEC:
-        log("模式切换卡死 %.0fs（>%ds），判定失败并解锁" % (elapsed, MODE_STUCK_SEC))
-        st.update({"mode": "error", "target": None,
-                   "error_code": "E_TIMEOUT",
-                   "error": "切换超时（%.0fs），已解锁可重试" % elapsed,
-                   "phase": "切换超时"})
+        arb = ARBITER
+        really_switching = bool(arb is not None and arb._switching)
+        if really_switching:
+            # 真实切换仍在跑（wait_sec 可到 900s）：不伪造超时，也不改状态（SW-06）
+            pass
+        else:
+            # 只是状态残留、没有真实切换任务 → 收敛到 error，可重试
+            log("模式状态停在 switching 但无真实切换任务 %.0fs，判定失败并解锁" % elapsed)
+            st.update({"mode": "error", "target": None,
+                       "error_code": "E_TIMEOUT",
+                       "error": "切换超时（%.0fs），已解锁可重试" % elapsed,
+                       "phase": "切换超时"})
     return {
         "mode": st["mode"],
         "target": st["target"],
@@ -1945,6 +2276,7 @@ def _mode_snapshot():
         # ★ 评审 B-F5：真实错误码（E_RAM/E_START/E_MODE/…）单独给一个字段，
         #   客户端按码处理（可重试 / 要切模式 / 显存不足），不用去猜中文散文。
         "error_code": st.get("error_code") or "",
+        "observed": st.get("observed") or "",
         "last_stopped": st["last_stopped"],
         # ComfyUI 是否"常驻但模型已卸"——新版策略下的正常状态，
         # 让手机端能显示「ComfyUI 待用（不占显存）」
@@ -1955,88 +2287,60 @@ def _mode_snapshot():
     }
 
 
-async def _do_switch(target):
-    """后台执行真正的切换。只更新状态，不返回给 HTTP。"""
-    st = MODE_STATE
-    st.update({"mode": "switching", "target": target, "phase": "准备中…",
-               "progress": 2, "detail": "",
-               "started_at": time.time(), "finished_at": 0.0, "error": None,
-               "last_stopped": []})
+async def _do_switch(target, engine=None):
+    """后台执行切换：只调用仲裁器（它负责进度/状态发布/失败收敛）。返回结果 dict。"""
     try:
-        spec = (CFG.get("modes") or {}).get(target) or {}
-        st["phase"] = "停止当前模型…"
-        # switch_mode 内部已经做了「先停后起」和显存闸门，这里只负责进度播报
-        st["phase"] = "停止当前模型并启动%s模型（约 1 分钟）…" % (
-            "出图" if target == "image" else "文本")
-        res = await switch_mode(target)
-        st["last_stopped"] = res.get("stopped") or []
-        if res.get("ok"):
-            st.update({"mode": target, "target": None, "phase": "就绪",
-                       "finished_at": time.time()})
-            log("模式切换完成 -> %s（%.0fs）"
-                % (target, st["finished_at"] - st["started_at"]))
-            # 切到出图模式就开始计空闲：否则「手动切到出图但没出图」的情况下
-            # 计时恒为 0，空闲回切永远不触发 → PC 停在出图模式 → 手机对话不可用。
-            # （2026-12-02 反复测试发现：只有 /api/image 才启动计时是漏洞）
-            if target == "image":
-                _touch_image_activity()
-            else:
-                # 手动/自动切回文本 = 出图告一段落，保持标记作废，免得下次进 image
-                # 时莫名其妙又被"保持"住。
-                _IDLE["hold_until"] = 0.0
-        else:
-            # 关键：失败必须离开 switching 状态，否则后续切换全被拒（死锁）
-            # ★ 评审 B-F5：以前这里只留 message（中文散文），**真实错误码 E_RAM/E_START
-            #   被 message 盖住，永远传不到客户端** → 现在两个字段并列。
-            st.update({"mode": "error", "target": None, "phase": "切换失败",
-                       "error_code": res.get("error") or "",
-                       "error": res.get("message") or res.get("error") or "未知错误",
-                       "finished_at": time.time()})
-            log("模式切换失败 -> %s：%s" % (target, st["error"]))
+        res = await _arb().switch(target, engine=engine, reason="do_switch")
+        log("模式切换 -> %s：ok=%s %s" % (target, res.get("ok"), res.get("message") or ""))
+        return res
     except asyncio.CancelledError:
-        st.update({"phase": "已取消", "error": "cancelled"})
+        st = MODE_STATE
+        st.update({"mode": "error", "target": None, "phase": "已取消",
+                   "error_code": "E_CANCELLED", "error": "切换已取消", "finished_at": time.time()})
         raise
     except Exception as e:
-        # 同样必须解锁，不能留在 switching
-        st.update({"mode": "error", "target": None,
-                   "error": "%s: %s" % (type(e).__name__, e), "phase": "切换异常",
-                   "finished_at": time.time()})
-        log("模式切换异常：%r" % e)
+        MODE_STATE.update({"mode": "error", "target": None,
+                           "error": "%s: %s" % (type(e).__name__, e),
+                           "error_code": "E_SWITCH", "phase": "切换异常",
+                           "finished_at": time.time()})
+        log("模式切换异常：%r" % (e,))
+        return {"ok": False, "error": "E_SWITCH", "message": str(e)}
 
 
 async def _refresh_mode_idle():
-    """没有切换任务时，用端口探测推断当前处于哪个模式。
-
-    返回 (comfy_up, llm_up) 供 /api/mode 复用，避免同一请求里探测两遍
-    （llm 停着时每遍 ~2s，实测 /api/mode 因此要 4.2s）。切换中返回 None。
-    """
+    """只做观测（不覆盖仲裁器维护的权威状态）。返回 (comfy_up, llm_up) 或 None(切换中)。"""
     st = MODE_STATE
-    if st["mode"] == "switching":
+    arb = ARBITER
+    if st.get("mode") == "switching" or (arb is not None and arb._switching):
         return None
-    c_up = l_up = False
+    c_up = l_up = h_up = False
     try:
         async with aiohttp.ClientSession() as sess:
             c_up, _ = await comfy_alive(sess)
             l_up, _ = await llm_alive(sess)
-        if c_up and not l_up:
-            st["mode"] = "image"
-        elif l_up and not c_up:
-            st["mode"] = "text"
-        elif l_up and c_up:
-            # 2026-12-02 新版策略下这是**正常状态**：ComfyUI 常驻但模型已卸，
-            # llama 在跑。判据是显存——两个模型不可能同时在 8GB 里，
-            # ComfyUI 空载只占约 120MB，llama 加载后约 7GB。
-            used, _ = gpu_state()[:2] if gpu_state() else (0, 0)
-            st["mode"] = "text" if used > 4000 else "image"
-            st["comfy_idle"] = True
-        else:
-            st["mode"] = "none"          # 两个都没起
-        if st["mode"] != "text":
-            st.pop("comfy_idle", None)
-        if st["mode"] != "error":
-            pass
     except Exception:
         pass
+    try:
+        h_up = await media_gen._probe("http://127.0.0.1:8191", timeout=2)
+    except Exception:
+        h_up = False
+    if l_up:
+        observed = "text"
+    elif c_up or h_up:
+        observed = "image"
+    else:
+        observed = "none"
+    st["observed"] = observed
+    # 只有没有权威状态（None/none/unknown）且没有租约时才补写；error 保留给用户看清（SW-14）
+    if arb is not None:
+        leased = arb.has_lease()
+    else:
+        leased = False
+    if not leased and st.get("mode") in (None, "none", "unknown"):
+        st["mode"] = observed
+        if observed == "image" and not _IDLE.get("last_image_at"):
+            _IDLE["last_image_at"] = time.time()
+    st["comfy_idle"] = bool(l_up and c_up)
     return c_up, l_up
 
 
@@ -2049,6 +2353,10 @@ async def h_mode_get(request):
             l_up, _ = await llm_alive(s)
     else:
         c_up, l_up = probed
+    try:
+        h3_up = await media_gen._probe("http://127.0.0.1:8191", timeout=2)
+    except Exception:
+        h3_up = False
     g = gpu_state()
     snap = _mode_snapshot()
     return web.json_response(dict({
@@ -2057,6 +2365,8 @@ async def h_mode_get(request):
         "ram_free_mb": ram_free_mb(),
         "gpu": ({"used_mb": g[0], "total_mb": g[1], "free_mb": g[1] - g[0]} if g else None),
         "both_up": bool(c_up and l_up),
+        "h3_up": bool(h3_up),
+        "arbiter": (_arb().status() if ARBITER is not None else None),
         "modes": [m for m in (CFG.get("modes") or {}).keys()
                   if not m.startswith("_") and m != "default"],
         # ★ 2026-12-06：设备监控的真实指标 + 队列计数 + 模型切换进度
@@ -2181,11 +2491,31 @@ async def h_mode_post(request):
     #   设计方案 §3.5：「手动切换也必须遵守当前任务保护规则，不能绕过统一调度」。
     if tasks_mod is not None and tasks_mod.Q is not None:
         _qc = tasks_mod.counts()
-        if _qc.get("running"):
+        if _qc.get("running") or _qc.get("waiting") or tasks_mod.Q.current:
             return web.json_response(
                 {"ok": False, "error": "E_BUSY",
-                 "message": "有任务正在执行（%d 个），等它结束再切换引擎" % _qc["running"]},
+                 "message": "有任务正在执行或排队（%d 个），等它结束再切换引擎"
+                            % (int(_qc.get("running") or 0) + int(_qc.get("waiting") or 0))},
                 status=409)
+    # ★ 2026-12-30（SW-07）：直连影像任务（无队列降级路径也走这里）通过 JOBS 登记。
+    #   只有仲裁器知道真实占用：有任何租约/独占就拒，不再由各入口各写一份不完整守卫。
+    _arb_now = _arb()
+    if _arb_now.has_lease():
+        if MODE_STATE.get("mode") == mode and not _arb_now._switching:
+            # 目标就是当前模式（例如正在出图时又点「出图」）：幂等返回，不报忙
+            return web.json_response(dict({"ok": True, "started": False,
+                                           "message": "已经是%s模式" % mode},
+                                          **_mode_snapshot()))
+        return web.json_response(
+            {"ok": False, "error": "E_BUSY",
+             "message": "还有任务占用 GPU：%s；等它结束再切换引擎" % _arb_now.busy_reason()},
+            status=409)
+    _running_img = [j for j in JOBS.values() if j.get("state") in ("running", "queued")]
+    if _running_img and mode != MODE_STATE.get("mode"):
+        return web.json_response(
+            {"ok": False, "error": "E_BUSY",
+             "message": "有影像任务正在执行/排队（%d 个），等它结束再切换引擎" % len(_running_img)},
+            status=409)
 
     # 不在 POST 里做端口探测：那是阻塞式的，会把响应拖到 2 秒以上（实测 2.25s）。
     # 状态由 GET /api/mode 维护（手机端本来就每 2 秒轮询它）；这里只读已知状态。
@@ -2203,7 +2533,6 @@ async def h_mode_post(request):
                                       **_mode_snapshot()))
 
     task = asyncio.ensure_future(_do_switch(mode))
-    _MODE_TASK["task"] = task
     # 不再等后台任务（哪怕 0.2s 也会让响应变慢）：立刻返回，客户端去轮询进度
     return web.json_response(dict({"ok": True, "started": True, "target": mode,
                                    "mode": "switching", "switching": True,
@@ -2219,6 +2548,11 @@ async def h_mode_post(request):
 _LINKS = {"checked_at": None, "tailnet": None, "tailnet_peers": None, "public": None}
 _LINKS_TASK = {"t": None}
 _LINKS_INTERVAL = 60.0
+# 2026-12-30 基准采集：每次公网探测的耗时/状态/落点机房（CF-Ray 尾缀）留在 _PROBE_META 里
+_PROBE_META = {"ok": None, "ms": None, "status": None, "colo": "", "err": ""}
+_PUBLIC_ATTEMPTS = {"n": 0}
+_TM_PREV = {}
+_CF_COLO = {"v": ""}
 _BACKUP_TASK = {"t": None}
 _BACKUP_CHECK_SEC = 6 * 3600
 _BACKUP_KEEP = 14
@@ -2242,7 +2576,11 @@ def _probe_health(url, timeout):
 
     2026-12-28：带一个自定义 UA —— 走 Cloudflare 时，Browser Integrity Check 会把
     默认的 Python-urllib UA 挡成 403（error 1010），自检会误报 public=false。
+
+    2026-12-30：顺手把本次探测的耗时/状态/落点机房（CF-Ray 尾缀）写进 _PROBE_META，
+    供 _links_refresh 落 perf 基准（返回值仍是 bool，行为不变）。
     """
+    t0 = time.time()
     try:
         import ssl as _ssl
         ctx = _ssl.create_default_context()
@@ -2253,8 +2591,21 @@ def _probe_health(url, timeout):
             urllib.request.HTTPSHandler(context=ctx))
         req = urllib.request.Request(url, headers={"User-Agent": "wb-api-selfcheck/1.1"})
         with opener.open(req, timeout=timeout) as r:
+            ray = (r.headers.get("cf-ray") or "")
+            _PROBE_META.update({"ok": r.status == 200,
+                                "ms": int(round((time.time() - t0) * 1000)),
+                                "status": int(getattr(r, "status", 0) or 0),
+                                "colo": ray.rsplit("-", 1)[-1] if ray else "",
+                                "err": ""})
             return r.status == 200
-    except Exception:
+    except Exception as e:
+        try:
+            _PROBE_META.update({"ok": False,
+                                "ms": int(round((time.time() - t0) * 1000)),
+                                "status": 0, "colo": "",
+                                "err": (type(e).__name__ + ": " + str(e))[:100]})
+        except Exception:
+            pass
         return False
 
 
@@ -2318,6 +2669,68 @@ def _probe_tailnet(timeout=5.0):
     return ok, peers
 
 
+_LINK_PUBLIC_TIMEOUT = 15.0     # 2026-12-29：10s → 15s（公网隧道慢时别误判）
+
+
+def _probe_public_link(url):
+    """公网链路探测（2026-12-29 去抖）：单次失败重试 1 次；连续 2 次都失败才返回 False。
+
+    用户反馈「链接不稳」：旧实现一次 10s 超时就翻 False，手机被误报带着来回切线路。
+    现在一次抖动（首探失败、复探成功）不再算失败；首个成功立即返回 True（不要求连续成功）。
+    """
+    if _probe_health(url, _LINK_PUBLIC_TIMEOUT):
+        _PUBLIC_ATTEMPTS["n"] = 1
+        return True
+    _PUBLIC_ATTEMPTS["n"] = 2
+    return _probe_health(url, _LINK_PUBLIC_TIMEOUT)
+
+
+def _tunnel_metrics():
+    """2026-12-30：读本机 cloudflared 的 Prometheus 指标（127.0.0.1:20242），压成一行基准数。
+
+    失败/端口没开返回 {}（不影响链路自检本体）。
+    返回：ha（HA 连接数）、colos（当前注册到的边缘机房，逗号分隔）、
+          req/err/c200/c401/c502（累计）+ d_req/d_err/d_502（与上一次采样的差值）。
+    """
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:20242/metrics", timeout=2) as r:
+            txt = r.read().decode("utf-8", "replace")
+    except Exception:
+        return {}
+    ha = None
+    colos = []
+    vals = {"req": 0, "err": 0, "c200": 0, "c401": 0, "c502": 0}
+    try:
+        for ln in txt.splitlines():
+            if ln.startswith("cloudflared_tunnel_ha_connections "):
+                ha = int(float(ln.rsplit(" ", 1)[1]))
+            elif ln.startswith("cloudflared_tunnel_server_locations{") and ln.rstrip().endswith(" 1"):
+                m = re.search(r'edge_location="([^"]+)"', ln)
+                if m and m.group(1) not in colos:
+                    colos.append(m.group(1))
+            elif ln.startswith("cloudflared_tunnel_total_requests "):
+                vals["req"] = int(float(ln.rsplit(" ", 1)[1]))
+            elif ln.startswith("cloudflared_tunnel_request_errors "):
+                vals["err"] = int(float(ln.rsplit(" ", 1)[1]))
+            elif ln.startswith("cloudflared_tunnel_response_by_code{status_code=\"200\"") :
+                vals["c200"] = int(float(ln.rsplit(" ", 1)[1]))
+            elif ln.startswith("cloudflared_tunnel_response_by_code{status_code=\"401\"") :
+                vals["c401"] = int(float(ln.rsplit(" ", 1)[1]))
+            elif ln.startswith("cloudflared_tunnel_response_by_code{status_code=\"502\"") :
+                vals["c502"] = int(float(ln.rsplit(" ", 1)[1]))
+    except Exception:
+        return {}
+    prev = _TM_PREV or {}
+    out = {"ha": ha, "colos": ",".join(colos), "req": vals["req"], "err": vals["err"],
+           "c200": vals["c200"], "c401": vals["c401"], "c502": vals["c502"],
+           "d_req": vals["req"] - int(prev.get("req", vals["req"])),
+           "d_err": vals["err"] - int(prev.get("err", vals["err"])),
+           "d_502": vals["c502"] - int(prev.get("c502", vals["c502"]))}
+    _TM_PREV.clear()
+    _TM_PREV.update({"req": vals["req"], "err": vals["err"], "c502": vals["c502"]})
+    return out
+
+
 def _links_refresh():
     cfg = CFG.get("links") or {}
     pub = (cfg.get("public") or "").strip()
@@ -2325,15 +2738,27 @@ def _links_refresh():
     res = {"checked_at": time.time(),
            "tailnet": tn_ok,
            "tailnet_peers": tn_peers,
-           "public": _probe_health(pub.rstrip("/") + "/api/health?lite=1", 10.0) if pub else None}
+           "public": _probe_public_link(pub.rstrip("/") + "/api/health?lite=1") if pub else None}
     if _LINKS.get("checked_at") is not None:
         for k in ("tailnet", "public"):
             # 已知 → 未知 / 未知 → 已知 不算「变化」：重启或 CLI 抖动不该刷假告警
+            # public 已是去抖后的值：日志只在确认变化时出现（单次探测失败/重试不在日志里刷）
             if _LINKS.get(k) is None or res[k] is None:
                 continue
             if _LINKS.get(k) != res[k]:
                 log("链路自检变化：%s %s → %s（tailnet 在线 peer=%s）"
                     % (k, _LINKS.get(k), res[k], tn_peers))
+    # 2026-12-30 基准采集：每 60s 一行 link_check（公网探测耗时/状态/落点机房 + 隧道指标）
+    try:
+        _km = dict(_tunnel_metrics())
+        _km.update({"public": res["public"], "tailnet": tn_ok, "peers": tn_peers,
+                    "attempts": _PUBLIC_ATTEMPTS["n"],
+                    "ms": _PROBE_META.get("ms"), "status": _PROBE_META.get("status"),
+                    "colo": _PROBE_META.get("colo"),
+                    "probe_err": _PROBE_META.get("err") or ""})
+        perf("link_check", **_km)
+    except Exception:
+        pass
     _LINKS.update(res)
 
 
@@ -2427,8 +2852,10 @@ async def h_status(request):
            "jobs": {"total": len(JOBS), "running": sum(1 for j in JOBS.values() if j["state"] == "running")}}
     # ★ 2026-12-04：给插件的运行时真值（模型全名/n_ctx/量化/模态/体积）。
     #   插件不再写死 16384 与「Qwen3.6」，全部从这里动态取。
-    out["runtime"] = runtime_summary()
-    g = gpu_state()
+    # 2026-12-30（OA-04）：runtime_summary(含 urlopen)、nvidia-smi、psutil 都可能慢；
+    # 全部放线程，别在事件循环里同步等（/api/status 冷启动曾 ~1s，期间所有轮询停摆）。
+    out["runtime"] = await asyncio.to_thread(runtime_summary)
+    g = await asyncio.to_thread(gpu_state)
     if g:
         used, total, holders = g
         out["gpu"] = {"used_mb": used, "total_mb": total,
@@ -2436,11 +2863,11 @@ async def h_status(request):
                       "holders": [{"pid": h[0], "process": h[1], "mem": h[2]} for h in holders]}
     else:
         out["gpu"] = {"error": "nvidia-smi 无响应"}
-    vok, vmsg = vram_gate_cached()
+    vok, vmsg = await asyncio.to_thread(vram_gate_cached)
     out["vram_gate"] = {"ok": vok, "message": vmsg,
                         "need_mb": int(CFG["comfy"].get("min_free_vram_mb", 6800))}
     # ★ 2026-12-06：CPU / RAM 总量 / GPU 利用率与温度（真实采集，见 sys_info）
-    out["sys"] = sys_info()
+    out["sys"] = await asyncio.to_thread(sys_info)
     _now = time.time()
     out["events"] = {
         "subscribers": len(_EVENT_SUBS),
@@ -2466,6 +2893,8 @@ async def h_status(request):
 
 _CTX_CACHE = {"data": None, "at": 0.0}
 _CTX_TTL = 5.0
+# 2026-12-30：/slots 探活超时改为 60s 聚合一条（原来每次轮询都写一行，一天 700+ 行噪音）
+_SLOTS_FAIL = {"at": 0.0, "n": 0}
 
 
 async def ctx_usage():
@@ -2499,7 +2928,15 @@ async def ctx_usage():
                        "source": "llama-server /slots（单槽位实测）"}
                 break
     except Exception as e:
-        log("caps: /slots 取上下文失败 %r" % e)
+        _sf = _SLOTS_FAIL
+        _sf["n"] += 1
+        _nw = time.time()
+        if _nw - _sf["at"] >= 60.0:
+            _md = (globals().get("MODE_STATE") or {}).get("mode") or "-"
+            log("caps: /slots 取上下文失败 ×%d/60s mode=%s %r" % (_sf["n"], _md, e))
+            perf("slots_fail", n=_sf["n"], mode=_md, err=repr(e)[:120])
+            _sf["at"] = _nw
+            _sf["n"] = 0
     _CTX_CACHE["data"] = out
     _CTX_CACHE["at"] = time.time()
     return out
@@ -2979,6 +3416,9 @@ async def _chat_stream_via_agent(request, body, msgs):
     if is_public_request(request):
         up_hdrs[PUBLIC_HEADER] = "public"      # 公网来的别在这里升权成全工具集
     out_chars = 0
+    n_deltas = 0          # 2026-12-30：SSE 分片计数（基准：首字/分片数）
+    n_thinks = 0
+    t_first = 0.0         # 首个 delta 落地的时刻（TTFT，真实发给客户端的）
     plain_on = _want_plain(body, request)
     buffered = {"text": ""}
     try:
@@ -3007,12 +3447,16 @@ async def _chat_stream_via_agent(request, body, msgs):
                             else:
                                 buffered["text"] += txt
                             out_chars += len(txt)
+                            n_deltas += 1
+                            if not t_first:
+                                t_first = time.time()
                             if not plain_on:
                                 await _hb_stop(_hb)
                                 await resp.write(_chunk({"content": txt}))
                     elif t == "thinking":
                         txt = ev.get("text") or ""
                         if txt:
+                            n_thinks += 1
                             await _hb_stop(_hb)
                             await resp.write(_chunk({"reasoning_content": txt}))
                     elif t == "error":
@@ -3025,7 +3469,12 @@ async def _chat_stream_via_agent(request, body, msgs):
                     # status / tool_call / tool_result / done 等：App 这条通道没有对应事件，跳过
     except asyncio.CancelledError:
         await _hb_stop(_hb)
-        log("chat/stream→agent 客户端断开 (%.1fs)" % (time.time() - t0))
+        _el = time.time() - t0
+        log("chat/stream→agent 客户端断开 (%.1fs)" % _el)
+        perf("stream_abort", sid=(body.get("session_id") or "-"),
+             sec=round(_el, 1), in_chars=_msgs_chars(msgs), msgs=len(msgs),
+             out_chars=out_chars, deltas=n_deltas,
+             ttft=(round(t_first - t0, 1) if t_first else None))
         raise
     except Exception as e:
         await _hb_stop(_hb)
@@ -3052,6 +3501,12 @@ async def _chat_stream_via_agent(request, body, msgs):
     log("chat/stream→agent %.1fs  in=%d  ~out=%d字  %d msgs  sid=%s"
         % (time.time() - t0, _msgs_chars(msgs), out_chars, len(msgs),
            (body.get("session_id") or "-")))
+    # 2026-12-30 基准采集：TTFT（首字）、分片数、总耗时 → 日后优化对比用
+    perf("stream_done", sid=(body.get("session_id") or "-"),
+         sec=round(time.time() - t0, 1), in_chars=_msgs_chars(msgs), msgs=len(msgs),
+         out_chars=out_chars, deltas=n_deltas, thinks=n_thinks,
+         ttft=(round(t_first - t0, 1) if t_first else None),
+         plain=bool(plain_on))
     return resp
 
 
@@ -3106,34 +3561,25 @@ async def h_agent_unread(request):
     """所有未读的会话结果，**含完整正文** —— 手机重连时一次取回。
 
     2026-12-09：比 /api/agent/job 更省事（不必逐个 session 查）。
-    ?clear=1 → 取完顺手清红点。
+    2026-12-29 审计 C（用户反馈「20 个未读点不掉」）：旧实现把 list_unread() 默认 limit=20 的
+    返回条数当 count（真实未读 54 只报 20），且 clear=1 只清前 20 条。现在：
+      count = 真实未读总数；unread = 前 20 条全文；hasMore = total > len(unread)；
+      sids  = 全部未读 session_id（轻量，≤500）；ver 覆盖 {count, unread, sids}；
+      ?clear=1            → 清**全部**未读，返回 count=0, unread=[], cleared=<n>；
+      ?clear=1&sid=<id>   → 只清该会话，返回 count=<剩余总数>, cleared=0|1；
+      notModified 响应也带 count / hasMore / ver。
+    具体拼装与 /api/sessions/unread 共用 sessions_store.unread_bundle()（两处语义一致）。
     """
+    q = request.query
     try:
-        items = sessions_store.list_unread()
+        payload = sessions_store.unread_bundle(
+            clear=(q.get("clear") or "").lower() in ("1", "true", "yes"),
+            sid=(q.get("sid") or "").strip(),
+            ver=(q.get("ver") or ""))
     except Exception as e:
         return web.json_response({"ok": False, "error": "E_INTERNAL",
                                   "message": str(e)}, status=500)
-    if (request.query.get("clear") or "").lower() in ("1", "true", "yes"):
-        for x in items:
-            try:
-                sessions_store.clear_unread(x.get("session_id"))
-            except Exception:
-                pass
-    # 2026-12-18：未读正文很大（实测 ~61KB/次，每 8s 轮询一次）→ 加内容版本 ver。
-    # 手机缓存了 ver：没变只回 notModified（~90 字节）。带 clear=1 的写路径不参与（会改服务端状态）。
-    _ver = ""
-    try:
-        _ver = hashlib.sha1(json.dumps(items, sort_keys=True, ensure_ascii=False,
-                                       default=str).encode("utf-8")).hexdigest()[:16]
-    except Exception:
-        pass
-    _clear = (request.query.get("clear") or "").lower() in ("1", "true", "yes")
-    if _ver and not _clear and (request.query.get("ver") or "") == _ver:
-        return web.json_response({"ok": True, "notModified": True, "ver": _ver, "count": len(items)})
-    _uo = {"ok": True, "count": len(items), "unread": items}
-    if _ver:
-        _uo["ver"] = _ver
-    return web.json_response(_uo)
+    return web.json_response(payload)
 
 
 async def h_agent_pending(request):
@@ -4101,6 +4547,12 @@ async def _prep_rotation(sid, params, utext="", public=False):
 
 
 async def _run_agent_job(job, msgs, params, lock):
+    """文本租约包装：agent/pi 运行期间持有共享文本租约，切媒体时等它结束（I7）。"""
+    async with _arb().text_lease(owner="agent:%s" % (job.get("sid") or "-")):
+        return await _run_agent_job_impl(job, msgs, params, lock)
+
+
+async def _run_agent_job_impl(job, msgs, params, lock):
     """独立 task 里跑完整个多轮 agent；与 HTTP 连接生命周期无关。"""
     sid = job.get("sid") or ""
     # v2.0 Phase 1：把 task_id 带到上下文 run 账本 meta，供独立 MCP 进程的副作用账本关联任务。
@@ -4280,6 +4732,17 @@ async def _run_agent_job(job, msgs, params, lock):
         log("agent 任务结束 sid=%s status=%s 字数=%d 用时=%.1fs 已落库=%s"
             % (sid or "-", job.get("status"), len(final_text),
                (job["ended"] - job["started"]), bool(job.get("saved"))))
+        # 2026-12-30 基准采集：工具调用次数 / 上下文 token / 思考字数 → 日后优化对比
+        try:
+            perf("agent_done", sid=(sid or "-"), status=job.get("status") or "",
+                 chars=len(final_text), think_chars=len(final_thinking),
+                 tools=len(tool_log),
+                 tool_names=",".join(str(x.get("name") or "") for x in tool_log)[:80],
+                 ctx_tok=int((done_ev or {}).get("context_tokens") or 0),
+                 sec=round(job["ended"] - job["started"], 1),
+                 saved=bool(job.get("saved")))
+        except Exception:
+            pass
 
 
 def _job_from_ledger(t):
@@ -4432,7 +4895,8 @@ def _gpu_mem_line():
         import subprocess
         out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.total",
                               "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=4)
+                             capture_output=True, text=True, timeout=4,
+                             creationflags=0x08000000)
         used, total = [x.strip() for x in (out.stdout or "").strip().split(",")[:2]]
         return "显存 %s / %s MiB" % (used, total)
     except Exception:
@@ -5108,8 +5572,19 @@ def _task_append_user(sid, msgs):
 
 
 def _task_make_image_job(task, job_id=None):
-    """按任务参数快照建一条出图记录（JOBS + 库），返回 job。"""
-    p = task.get("params") or {}
+    """按任务参数快照建一条出图记录（JOBS + 库），返回 job。
+
+    纵深防御：params 一律经 media_gen.normalize_image_request 归一/校验后再建 job；
+    ref_paths 不接受客户端提供，只由 ref_ids 在 state/refs 下重新推导。
+    """
+    p = dict(task.get("params") or {})
+    p.pop("ref_paths", None)
+    try:
+        _norm = media_gen.normalize_image_request(sys.modules[__name__], p)
+    except media_gen.MediaError as e:
+        raise RuntimeError("影像任务参数非法（%s）：%s" % (e.code, e.message))
+    _norm.pop("n", None)
+    p.update(_norm)
     d = CFG["defaults"]
     idx = int(p.get("index") or 0)
     seed = p.get("seed")
@@ -5131,6 +5606,7 @@ def _task_make_image_job(task, job_id=None):
         "cfg": float(p.get("cfg", d.get("cfg", 3.0))),
         "seed": seed,
         "lora": p.get("lora"),
+        "draft": bool(p.get("draft")),
         "model": str(p.get("model") or model_version() or ""),
         "created": time.time(),
         "started": None,
@@ -5138,6 +5614,13 @@ def _task_make_image_job(task, job_id=None):
         "image_path": None,
         "meta": {"task": task["id"], "index": idx, "n": int(p.get("batch_n") or 1)},
     }
+    eng = p.get("engine") or "moss"
+    job.update({"engine": eng, "kind": p.get("kind") or ("video" if eng == "h3" else "image"),
+                "ref_count": int(p.get("ref_count") or 0)})
+    for k in ("loras", "ref_ids", "ref_paths", "h3_mode", "duration", "fps",
+              "length", "resolution"):
+        if p.get(k) is not None:
+            job[k] = p.get(k)
     JOBS[job["id"]] = job
     JOB_ORDER.append(job["id"])
     while len(JOB_ORDER) > MAX_JOBS:
@@ -5147,25 +5630,32 @@ def _task_make_image_job(task, job_id=None):
     return job
 
 
-async def _workspace_ready(ws):
+async def _workspace_ready(ws, task=None):
     """目标工作区是不是**真的**就绪（不信 MODE_STATE，直接探进程与端口）。
 
-    为什么不能只看 MODE_STATE：手机每 5 秒轮询 /api/mode 会跑 _refresh_mode_idle()，
-    它只按「端口在不在」推断模式；llama-server 刚被拉起、显存还没吃上时，
-    推断可能是 image —— 而出图前的显存闸门看到 llama 进程就会拒。
-    所以这里对 image 额外要求「llama 进程不在」，对 text 要求 llama 真的在应答。
+    engine 感知（SW-08/MA-09）：H3 任务只要求 8191 就绪 + 文本/8192/8193/8188 全停，
+    不再被 8192 ComfyUI 的启动绑架。
     """
     try:
+        engine = ((task or {}).get("params") or {}).get("engine") or ""
         async with aiohttp.ClientSession() as s:
             c_up, _ = await comfy_alive(s)
             l_up, _ = await llm_alive(s)
-        if ws == "image":
-            if not c_up or l_up:
+        busy = await asyncio.to_thread(
+            _tasklist_running, ["llama-server.exe", "llama-cli.exe", "llama-completion.exe",
+                                "strata.exe", "strata-vision.exe"])
+        if ws == "text":
+            # 注意：文本就绪 = 文本模型在应答 + 没有媒体实例在监听；**不能要求 not busy**
+            # （busy 里包含 strata.exe/llama-server.exe，文本自己就在里面 → 恒 False，红队 B6）。
+            return bool(l_up) and not any(_port_listening(p) for p in ALL_MEDIA_PORTS)
+        if engine == "h3":
+            if l_up or busy:
                 return False
-            busy = await asyncio.to_thread(
-                _tasklist_running, ["llama-server.exe", "llama-cli.exe", "llama-completion.exe", "strata.exe", "strata-vision.exe"])
-            return not busy
-        return bool(l_up)
+            h_up = await media_gen._probe("http://127.0.0.1:8191", timeout=3)
+            return bool(h_up) and not _port_listening(8192) and not _port_listening(8193) and not _port_listening(8188)
+        if not c_up or l_up or busy:
+            return False
+        return not (_port_listening(8191) or _port_listening(8193) or _port_listening(8188))
     except Exception:
         return False
 
@@ -5238,22 +5728,28 @@ async def _task_ensure_workspace(ws, task):
                 await asyncio.sleep(1.0)
                 continue
         break
-    if await _workspace_ready(ws):
+    if await _workspace_ready(ws, task):
         try:
             await _refresh_mode_idle()
         except Exception:
             pass
         return True, ""
-    log("队列任务 %s：PC 现在是 %s，切到 %s…" % (task["id"], MODE_STATE.get("mode"), ws))
+    engine = ((task or {}).get("params") or {}).get("engine") or ""
+    target_engine = "h3" if (ws == "image" and engine == "h3") else None
+    log("队列任务 %s：PC 现在是 %s，切到 %s%s…" % (
+        task["id"], MODE_STATE.get("mode"), ws, ("(h3)" if target_engine else "")))
     try:
-        await _do_switch(ws)
+        res = await _arb().switch(ws, engine=target_engine, reason="queue")
     except Exception as e:
         return False, "引擎切换异常：%s: %s" % (type(e).__name__, e)
-    if await _workspace_ready(ws):
+    if res.get("ok") and await _workspace_ready(ws, task):
         if ws == "image":
             _touch_image_activity()
         return True, ""
-    return False, (MODE_STATE.get("error") or "切换到%s引擎失败" % ("图像" if ws == "image" else "文本"))
+    if res.get("ok"):
+        return False, "切换到%s引擎后自检未通过" % ("图像" if ws == "image" else "文本")
+    return False, (res.get("message") or res.get("error") or
+                   "切换到%s引擎失败" % ("图像" if ws == "image" else "文本"))
 
 
 async def _task_exec_image(task, emit):
@@ -5272,9 +5768,19 @@ async def _task_exec_image(task, emit):
     # 重试前把上一轮的痕迹清掉，别让手机看到「失败」和「完成」同时存在
     job.update({"state": "queued", "progress": 0, "message": "排队中", "error": None,
                 "started": None, "finished": None, "image_path": None})
+    for _k in ("video_path", "poster_path", "video_bytes"):
+        job.pop(_k, None)
     job.pop("prompt_id", None)
     _persist(job)
     _touch_image_activity()
+    # 2026-12-30 基准采集：队列任务真正开始执行（queue_wait = 入队到开工的等待，含切模式时间）
+    try:
+        _created = float(task.get("created") or 0) or 0.0
+        perf("image_task_start", task=task.get("id"), jid=job.get("id"),
+             engine=job.get("engine") or "",
+             queue_wait=(round(time.time() - _created, 1) if _created else None))
+    except Exception:
+        pass
     # 2026-12-08：登记「在等 ComfyUI」，探活方式 = 端口回连（ComfyUI 挂了秒级判定 dead）
     try:
         import witness as _wt
@@ -5334,10 +5840,14 @@ async def _task_exec_image(task, emit):
         raise RuntimeError(job.get("error") or "出图失败")
     _touch_image_activity()
     emit({"type": "progress", "state": "done", "progress": 100, "message": "完成"})
-    return {"job_id": job["id"], "image_url": "/api/job/%s/image" % job["id"],
-            "seconds": round((job.get("finished") or time.time())
-                             - (job.get("started") or job.get("created") or time.time()), 1),
-            "seed": job.get("seed"), "model": job.get("model")}
+    res = {"job_id": job["id"], "image_url": "/api/job/%s/image" % job["id"],
+           "seconds": round((job.get("finished") or time.time())
+                            - (job.get("started") or job.get("created") or time.time()), 1),
+           "seed": job.get("seed"), "model": job.get("model"),
+           "kind": job.get("kind") or "image", "engine": job.get("engine") or "moss"}
+    if res["kind"] == "video":
+        res["video_url"] = "/api/job/%s/video" % job["id"]
+    return res
 
 
 def _sse_lines(buf, chunk):
@@ -5348,6 +5858,12 @@ def _sse_lines(buf, chunk):
 
 
 async def _task_exec_chat(task, emit):
+    """文本租约包装（队列 chat 任务直连 /v1/chat/completions）。"""
+    async with _arb().text_lease(owner="chat:%s" % (task.get("id") or "-")):
+        return await _task_exec_chat_impl(task, emit)
+
+
+async def _task_exec_chat_impl(task, emit):
     p = dict(task.get("params") or {})
     sid = (task.get("session_id") or "").strip()
     msgs = p.get("messages") or []
@@ -5780,20 +6296,23 @@ async def h_events_ping(request):
                               "ttl": EVENTS_PING_TTL, "maxlife": EVENTS_MAXLIFE})
 
 
-def _events_state():
-    """给手机端的状态快照（模式 + 设备指标 + 队列计数 + 模型切换进度）。"""
+async def _events_state():
+    """给手机端的状态快照（模式 + 设备指标 + 队列计数 + 模型切换进度）。
+
+    2026-12-30（OA-04）：gpu_state/ram_free_mb/sys_info 放线程（SSE 巡看每 2 秒一次）。
+    """
     snap = _mode_snapshot()
-    g = gpu_state()
+    g = await asyncio.to_thread(gpu_state)
     snap.update({
         "comfy_up": _EVENT_PROBE["comfy_up"],
         "llm_up": _EVENT_PROBE["llm_up"],
         "gpu": ({"used_mb": g[0], "total_mb": g[1], "free_mb": g[1] - g[0]} if g else None),
-        "ram_free_mb": ram_free_mb(),
+        "ram_free_mb": await asyncio.to_thread(ram_free_mb),
     })
     return {
         "type": "state",
         "mode": snap,
-        "sys": sys_info(),
+        "sys": await asyncio.to_thread(sys_info),
         "queue": (tasks_mod.counts() if (tasks_mod is not None and tasks_mod.Q is not None) else None),
         "model_switch": dict(MODEL_SWITCH),
     }
@@ -5832,7 +6351,7 @@ async def _events_watch():
             probed = await _refresh_mode_idle()
             if probed is not None:
                 _EVENT_PROBE.update({"comfy_up": probed[0], "llm_up": probed[1]})
-            st = _events_state()
+            st = await _events_state()
             key = _events_key(st)
             if key != _EVENT_LAST["key"]:
                 _EVENT_LAST["key"] = key
@@ -5907,7 +6426,7 @@ async def h_events(request):
                         await _w({"type": "task_event", "event": _e}, frame_id=_e.get("event_id"))
         except Exception:
             pass
-        await _w(_events_state())
+        await _w(await _events_state())
         if tasks_mod is not None and tasks_mod.Q is not None:
             order = tasks_mod.waiting_order()
             items = tasks_mod.listing("active", 20)
@@ -5956,6 +6475,10 @@ class _TaskHost:
 
     def make_image_job(self, task):
         return _task_make_image_job(task)
+
+    def normalize_image(self, body):
+        """给 /api/tasks kind=image 用的唯一校验入口（与 /api/image 同源）。"""
+        return media_gen.normalize_image_request(sys.modules[__name__], body)
 
     def direct_tasks(self):
         return _task_direct_tasks()
@@ -6092,7 +6615,13 @@ async def _idle_watchdog():
             await asyncio.sleep(20)
             if not _IDLE["last_image_at"]:
                 continue
-            if MODE_STATE.get("mode") != "image" or MODE_STATE.get("switching"):
+            # error 状态也要能被自动回切重试（redteam RT-12）：空闲回切失败会落 error，
+            # 若这里只认 image，就永远不会再试。
+            if (MODE_STATE.get("mode") not in ("image", "error")
+                    or MODE_STATE.get("switching")):
+                continue
+            if _arb().has_lease():
+                _IDLE["last_image_at"] = time.time()
                 continue
             # 「保持出图模式」期间不回切：用户明说了这批还要接着出图。
             # 代价是文本对话暂时不可用 —— 界面必须显式提示（前端 holdHint 在做这件事）。
@@ -6114,8 +6643,10 @@ async def _idle_watchdog():
             if idle >= IMAGE_IDLE_SEC:
                 log("出图模式已空闲 %.0fs（阈值 %ds），自动切回文本模式"
                     % (idle, IMAGE_IDLE_SEC))
+                perf("idle_switchback", idle=round(idle, 1),
+                     threshold=IMAGE_IDLE_SEC, mode=MODE_STATE.get("mode") or "")
                 _IDLE["last_image_at"] = 0.0
-                asyncio.ensure_future(_do_switch("text"))
+                asyncio.ensure_future(_idle_auto_text())
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -6124,6 +6655,25 @@ async def _idle_watchdog():
 
 def _touch_image_activity():
     _IDLE["last_image_at"] = time.time()
+    try:
+        if ARBITER is not None:
+            ARBITER._last_image_at = _IDLE["last_image_at"]
+            ARBITER.save_state()
+    except Exception:
+        pass
+
+
+async def _idle_auto_text():
+    """空闲回切包装：失败时恢复计时，下一轮空闲巡看会再试（不把自动回切一次失败变成永久失效）。"""
+    try:
+        res = await _do_switch("text")
+        if not (res or {}).get("ok"):
+            _IDLE["last_image_at"] = time.time()
+            log("空闲回切失败，恢复空闲计时（约 %ds 后重试）：%s"
+                % (IMAGE_IDLE_SEC, (res or {}).get("message") or (res or {}).get("error")))
+    except Exception as e:
+        _IDLE["last_image_at"] = time.time()
+        log("空闲回切异常，恢复空闲计时：%r" % (e,))
 
 
 async def h_image_hold(request):
@@ -6142,7 +6692,7 @@ async def h_image_hold(request):
     except Exception:
         sec = 600.0
     sec = max(0.0, min(float(IMAGE_HOLD_MAX_SEC), sec))
-    _IDLE["hold_until"] = (time.time() + sec) if sec > 0 else 0.0
+    _arb().set_hold(sec)
     left = max(0, int(_IDLE["hold_until"] - time.time())) if sec else 0
     log("保持出图模式：%s（剩余 %ds）" % ("开启" if sec else "取消", left))
     return web.json_response({"ok": True, "hold_remaining": left,
@@ -6158,58 +6708,88 @@ async def h_image_hold_get(request):
 
 
 async def h_image(request):
+    """影像提交入口：MOSS（旧）/ Qwen2.1（参照图+LoRA+4步）/ H3（图生视频）。
+
+    所有参数只走 media_gen.normalize_image_request（与 /api/tasks kind=image 同源），
+    提交时即返回 400（E_ENGINE/E_INPUT/E_H3/E_REF/E_LORA/E_RANGE），不静默截断。
+    """
     try:
         body = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "E_JSON"}, status=400)
-    prompt = (body.get("prompt") or "").strip()
-    if not prompt:
-        return web.json_response({"ok": False, "error": "E_INPUT",
-                                  "message": "prompt 不能为空"}, status=400)
-    d = CFG["defaults"]
-    # 批量出图（2026-12-03）：一次请求建 n 个任务，**串行**排队。
-    # 为什么串行而不是 ComfyUI 的 batch_size>1：8GB 显存真 batch 会 OOM（实测风险高），
-    # 而串行的收益已经拿到大头——模型只加载一次，n 张共享那 ~180s。
+    if not isinstance(body, dict):
+        return web.json_response({"ok": False, "error": "E_JSON"}, status=400)
+    mod = sys.modules[__name__]
     try:
-        n = int(body.get("n") or 1)
+        norm = await asyncio.to_thread(media_gen.normalize_image_request, mod, body)
+    except media_gen.MediaError as e:
+        return web.json_response({"ok": False, "error": e.code, "message": e.message}, status=e.status)
+    engine = norm["engine"]
+    try:
+        n = int(body.get("n") or norm.get("n") or 1)
     except Exception:
-        n = 1
+        return web.json_response({"ok": False, "error": "E_INPUT", "message": "n 必须是整数"}, status=400)
     n = max(1, min(4, n))
+    if engine == "h3":
+        n = 1
     base_seed = body.get("seed")
+    _base_seed_int = None
+    if base_seed is not None and str(base_seed) != "":
+        try:
+            _base_seed_int = int(base_seed)
+        except Exception:
+            return web.json_response(
+                {"error": {"message": "seed 必须是整数", "code": "E_INPUT",
+                           "type": "invalid_request_error"}}, status=400)
     batch_id = uuid.uuid4().hex[:8] if n > 1 else ""
     jobs = []
     for i in range(n):
-        if base_seed is not None and str(base_seed) != "":
-            seed = int(base_seed) + i           # 指定种子时按 +i 派生出不同图
-        else:
-            seed = int(time.time() * 1000 + i * 7919) % (2 ** 31)
+        try:
+            if base_seed is not None and str(base_seed) != "":
+                seed = int(base_seed) + i
+            else:
+                seed = int(time.time() * 1000 + i * 7919) % (2 ** 31)
+        except Exception:
+            return web.json_response({"ok": False, "error": "E_INPUT", "message": "seed 必须是整数"},
+                                     status=400)
         job = {
             "id": uuid.uuid4().hex[:12],
             "state": "queued",
             "progress": 0,
             "message": "排队中" if n == 1 else "排队中 %d/%d" % (i + 1, n),
             "error": None,
-            "prompt": prompt,
-            "negative": body.get("negative", d.get("negative", "")),
-            "width": int(body.get("width") or d.get("width", 1024)),
-            "height": int(body.get("height") or d.get("height", 1024)),
-            "steps": int(body.get("steps") or d.get("steps", 24)),
-            "cfg": float(body.get("cfg", d.get("cfg", 3.0))),
+            "prompt": norm["prompt"],
+            "negative": norm["negative"],
+            "width": norm["width"],
+            "height": norm["height"],
+            "steps": norm["steps"],
+            "cfg": norm["cfg"],
             "seed": seed,
-            "lora": body.get("lora"),   # 单张可覆盖默认 LoRA：false=这张不挂，{"strength":0.8}=临时调强度
-            # 模型版本跟着工作流里的实际权重走（收藏记录要能说清"这张是哪个模型出的"）
-            "model": str(body.get("model") or model_version() or ""),
+            "lora": norm.get("lora") if engine == "moss" else None,
+            "draft": bool(norm.get("draft")),
+            "engine": engine,
+            "kind": norm["kind"],
+            "model": norm.get("model") or "",
             "created": time.time(),
             "started": None,
             "finished": None,
             "image_path": None,
+            "ref_count": int(norm.get("ref_count") or 0),
             "meta": ({"batch": batch_id, "index": i, "n": n} if n > 1 else {}),
         }
+        if norm.get("loras") is not None:
+            job["loras"] = norm["loras"]
+        if norm.get("ref_ids"):
+            job["ref_ids"] = norm["ref_ids"]
+            job["ref_paths"] = norm["ref_paths"]
+        if engine == "qwen21":
+            job["resolution"] = norm.get("resolution")
+        if engine == "h3":
+            job.update({"h3_mode": norm["h3_mode"], "duration": norm["duration"],
+                        "fps": norm.get("fps") or 24, "length": norm["length"]})
         jobs.append(job)
 
-    # ★ 2026-12-06 统一队列：提交只是「入队」——不在这里切引擎、不过显存闸门、
-    #   不抢正在跑的任务。轮到它时由队列 worker 切引擎 + 过闸门 + 串行执行，
-    #   失败自动重试一次。JOBS 里的记录照旧，GET /api/job/{id} 行为不变。
+    # ---- 统一队列路径：只入队，不切引擎/不过闸门（由队列 worker 串行执行）----
     if tasks_mod is not None and tasks_mod.Q is not None:
         made = []
         for job in jobs:
@@ -6218,17 +6798,28 @@ async def h_image(request):
             while len(JOB_ORDER) > MAX_JOBS:
                 old = JOB_ORDER.pop(0)
                 JOBS.pop(old, None)
-            _persist(job)                       # 先落库再看图：断连也不丢
+            _persist(job)
             t = tasks_mod.Q.submit("image", "image", {
                 "prompt": job["prompt"], "negative": job["negative"],
                 "width": job["width"], "height": job["height"], "steps": job["steps"],
                 "cfg": job["cfg"], "seed": job["seed"], "lora": job.get("lora"),
-                "model": job.get("model"),
+                "draft": bool(job.get("draft")), "model": job.get("model"),
+                "engine": job.get("engine"), "kind": job.get("kind"),
+                "loras": job.get("loras"), "ref_ids": job.get("ref_ids"),
+                "ref_paths": job.get("ref_paths"), "ref_count": job.get("ref_count"),
+                "h3_mode": job.get("h3_mode"), "duration": job.get("duration"),
+                "fps": job.get("fps"), "length": job.get("length"),
+                "resolution": job.get("resolution"), "normalized": True,
                 "index": (job.get("meta") or {}).get("index", 0), "batch_n": n,
             }, title=(job["prompt"] or "")[:60], job_id=job["id"])
             job.setdefault("meta", {})["task"] = t["id"]
             _persist(job)
             made.append(t)
+            # 2026-12-30 基准采集：入队（还没开始切模式；后续 switch/task_start 与它配对看等待链）
+            perf("image_enqueue", task=t.get("id"), jid=job.get("id"),
+                 engine=job.get("engine") or "", kind=job.get("kind") or "",
+                 w=int(job.get("width") or 0), h=int(job.get("height") or 0),
+                 steps=int(job.get("steps") or 0), n=n)
         order = tasks_mod.waiting_order()
         if n == 1:
             return web.json_response({"ok": True, "job": job_public(jobs[0]),
@@ -6239,44 +6830,25 @@ async def h_image(request):
                                   "tasks": [tasks_mod.public(x, order=order) for x in made]},
                                  status=202)
 
-    # ---- 没有队列时的旧路径（保持原行为：当场切引擎 + 过闸门 + 立刻跑）----
-    # ★ 出图前自动保证处于出图模式（2026-12-02 加，服务端兜底）
-    await _refresh_mode_idle()
-    if MODE_STATE["mode"] != "image":
-        log("出图请求：当前不是出图模式（%s），自动切换…" % MODE_STATE["mode"])
-        sw = await switch_mode("image")
+    # ---- 无队列降级路径：经仲裁器切到目标工作区，再 spawn（租约在 run_image_job 内）----
+    arb = _arb()
+    cur = MODE_STATE.get("mode") or ""
+    active = (arb.status().get("active") or "")
+    need_switch = (cur != "image")
+    if engine == "h3" and active != "h3":
+        need_switch = True
+    if engine != "h3" and active == "h3":
+        need_switch = True
+    if need_switch:
+        log("影像请求：当前不是目标工作区（mode=%s active=%s engine=%s），自动切换…"
+            % (cur or "-", active or "-", engine))
+        sw = await switch_mode("image", engine=("h3" if engine == "h3" else None), reason="h_image")
         if not sw.get("ok"):
-            # ★ 评审 B-F5/B-F6：以前这里硬编码 E_MODE，把真实的 E_RAM（内存不够）、
-            #   E_START（启动脚本失败）全盖成「模式错误」。现在把真实码透传上去。
             return web.json_response({"ok": False,
-                                      "error": sw.get("error_code") or sw.get("error") or "E_MODE",
+                                      "error": sw.get("error") or "E_MODE",
                                       "message": "自动切到出图模式失败：%s"
                                                  % (sw.get("message") or sw.get("error")),
                                       "stopped": sw.get("stopped")}, status=503)
-        MODE_STATE.update({"mode": "image", "target": None, "phase": "就绪",
-                           "finished_at": time.time()})
-
-    # 提交前先过显存闸门：宁可当场拒绝，也不把机器拖到崩溃。
-    # 刚切完模式时显存释放有滞后（taskkill 后 CUDA 上下文要几秒才回收），
-    # 这里最多重试 6 次 / 约 12 秒，避免并发请求被误拒（实测出现过 503）。
-    ok, vmsg = False, ""
-    for _ in range(6):
-        ok, vmsg = await asyncio.to_thread(vram_check)
-        if ok:
-            break
-        await asyncio.sleep(2)
-    if not ok:
-        log("出图请求被显存闸门拒绝：%s" % vmsg)
-        return web.json_response({"ok": False, "error": "E_VRAM", "message": vmsg},
-                                 status=503)
-    # ComfyUI 没起来就别建任务
-    async with aiohttp.ClientSession() as s:
-        up, detail = await comfy_alive(s)
-    if not up:
-        msg = "ComfyUI 没连上（%s）：%s。先跑 start_comfy.cmd。" % (CFG["comfy"]["base"], detail)
-        return web.json_response({"ok": False, "error": "E_COMFY_DOWN", "message": msg},
-                                 status=503)
-    # 记录一次出图活动：空闲巡看据此判断「出图模式已经没人用了」，到点自动切回文本。
     _touch_image_activity()
     for job in jobs:
         JOBS[job["id"]] = job
@@ -6284,7 +6856,7 @@ async def h_image(request):
         while len(JOB_ORDER) > MAX_JOBS:
             old = JOB_ORDER.pop(0)
             JOBS.pop(old, None)
-        _persist(job)                       # 先落库再看图：断连也不丢
+        _persist(job)
         asyncio.create_task(_image_runner(job))
     if n == 1:
         return web.json_response({"ok": True, "job": job_public(jobs[0])}, status=202)
@@ -6376,6 +6948,14 @@ async def h_job_delete(request):
                 removed["files"].append(str(p))
         except Exception:
             pass
+    vp = _resolve_video(jid)
+    if vp is not None:
+        try:
+            vp.unlink()
+            removed["video"] = True
+            removed["files"].append(str(vp))
+        except Exception:
+            pass
     try:
         td = ROOT / CFG["paths"]["state"] / "thumbs"
         for p in td.glob("%s_w*.jpg" % jid):
@@ -6409,6 +6989,18 @@ async def h_images(request):
     items = jobstore.recent(limit=limit, only_done=only_done)
     # 补上可直接取图的地址
     for it in items:
+        meta = it.pop("meta", None) or {}
+        eng = meta.get("engine") or "moss"
+        kind = meta.get("kind") or ("video" if eng == "h3" else "image")
+        it["engine"] = eng
+        it["kind"] = kind
+        it["loras"] = meta.get("loras") or []
+        it["ref_count"] = int(meta.get("ref_count") or 0)
+        it["duration"] = meta.get("duration")
+        it["fps"] = meta.get("fps")
+        it["h3_mode"] = meta.get("h3_mode")
+        it["has_video"] = bool(kind == "video" and it.get("state") == "done" and _resolve_video(it["id"]))
+        it["video_url"] = ("/api/job/%s/video" % it["id"]) if it["has_video"] else None
         if it.get("has_image"):
             it["image_url"] = "/api/job/%s/image" % it["id"]
         try:
@@ -6530,6 +7122,51 @@ async def h_job_image(request):
     return web.FileResponse(p, headers={"Content-Type": "image/png"})
 
 
+def _resolve_video(jid):
+    """H3 视频规范路径：state/videos/<jid>.mp4（jid 白名单 + resolve 防穿越）。"""
+    if not _jid_ok(jid):
+        return None
+    vdir = (Path(CFG["_state"]) / "videos").resolve()
+    p = (vdir / (jid + ".mp4")).resolve()
+    try:
+        return p if p.is_relative_to(vdir) and p.is_file() else None
+    except Exception:
+        return None
+
+
+def _video_headers(jid, dl=False):
+    h = {"Content-Type": "video/mp4", "Cache-Control": "private, max-age=300"}
+    if dl:
+        h["Content-Disposition"] = 'attachment; filename="wb-%s.mp4"' % jid
+        h["Cache-Control"] = "no-store"
+    return h
+
+
+async def h_job_video(request):
+    """GET /api/job/{jid}/video → MP4（支持 ?dl=1）。手机原生走 /image?fmt=mp4。"""
+    jid = request.match_info.get("jid")
+    vp = _resolve_video(jid)
+    if vp is None:
+        return web.json_response({"ok": False, "error": "E_NOTFOUND"}, status=404)
+    dl = (request.query.get("dl") or "") in ("1", "true")
+    return web.FileResponse(vp, headers=_video_headers(jid, dl))
+
+
+_orig_h_job_image = h_job_image
+
+
+async def h_job_image(request):
+    """图片/封面沿用旧实现；fmt=mp4 走视频（原生 imageBytes 唯一可用通道）。"""
+    jid = request.match_info.get("jid")
+    if (request.query.get("fmt") or "").lower() == "mp4":
+        vp = _resolve_video(jid)
+        if vp is None:
+            return web.json_response({"ok": False, "error": "E_NOTFOUND"}, status=404)
+        dl = (request.query.get("dl") or "") in ("1", "true")
+        return web.FileResponse(vp, headers=_video_headers(jid, dl))
+    return await _orig_h_job_image(request)
+
+
 async def h_golden_like(request):
     """收藏 / 取消收藏一条出图记录。
 
@@ -6542,6 +7179,15 @@ async def h_golden_like(request):
     jid = request.match_info.get("jid")
     if not _jid_ok(jid):
         return web.json_response({"ok": False, "error": "E_NOTFOUND"}, status=404)
+    _j = JOBS.get(jid)
+    if _j is None and jobstore is not None:
+        try:
+            _j = jobstore.get(jid)
+        except Exception:
+            _j = None
+    if _j and ((_j.get("kind") or "") == "video" or (_j.get("engine") or "") == "h3"):
+        return web.json_response({"ok": False, "error": "E_VIDEO_FAV",
+                                  "message": "视频不支持收藏"}, status=400)
     try:
         body = await request.json()
     except Exception:
@@ -6658,6 +7304,12 @@ PROMPT_WRITER_SYS = (
 
 
 async def h_prompt_assist(request):
+    """文本租约包装：提示词辅助会直连文本模型。"""
+    async with _arb().text_lease(owner="prompt_assist"):
+        return await _h_prompt_assist_impl(request)
+
+
+async def _h_prompt_assist_impl(request):
     """按收藏库（few-shot）写一条新提示词。
 
     POST /api/prompt/assist {idea, k=5}
@@ -6857,6 +7509,12 @@ async def _on_startup(app):
     背景：手机端删了 0.8B 兜底模型，PC 停在出图模式时文本模型是停的，
     手机对话会直接不可用。所以必须自动回切（默认空闲 180 秒）。
     """
+    # 单一 GPU 仲裁器：启动即创建（恢复 hold/idle 持久状态）
+    try:
+        _arb()
+        log("GPU 仲裁器已就绪（text 共享 / moss·qwen21·h3 独占；预算闸门 + 取消清理 + 状态 generation）")
+    except Exception as _ae:
+        log("GPU 仲裁器初始化失败：%r" % (_ae,))
     # ★ v1.0（2026-12-21）：动态上下文后台预热（rag/jieba、memcore 词表、picture 索引）。
     #   不预热的话首轮 build_turn 冷启动 ~8s（jieba+memcore+工具目录）；预热线程失败不影响服务。
     try:
@@ -7002,15 +7660,28 @@ async def h_openai_images(request):
             {"error": {"message": "prompt 不能为空", "code": "E_INPUT",
                        "type": "invalid_request_error"}}, status=400)
 
-    size = str(body.get("size") or "1024x1024")
+    # 2026-12-30（红队 RT-08）：OpenAI 兼容口也走统一校验，不再自己 clamp 256..1536 / 原样收 lora。
+    _normbody = dict(body)
+    _normbody["engine"] = "moss"
+    _normbody["prompt"] = prompt
+    _size = str(body.get("size") or "1024x1024").lower()
     try:
-        w, h = [int(x) for x in size.lower().split("x")]
+        _w, _h = [int(x) for x in _size.split("x")]
     except Exception:
-        w = h = 1024
-    w = max(256, min(1536, w))
-    h = max(256, min(1536, h))
-    steps = int(body.get("steps") or CFG.get("defaults", {}).get("steps", 50))
-    n = max(1, min(4, int(body.get("n") or 1)))
+        _w = _h = 1024
+    _normbody["width"], _normbody["height"] = _w, _h
+    try:
+        _nn = media_gen.normalize_image_request(sys.modules[__name__], _normbody)
+    except media_gen.MediaError as e:
+        return web.json_response(
+            {"error": {"message": e.message, "code": e.code,
+                       "type": "invalid_request_error"}}, status=e.status)
+    w, h = _nn["width"], _nn["height"]
+    steps = _nn["steps"]
+    n = _nn.get("n") or 1
+    prompt = _nn["prompt"]
+    _lora_override = _nn.get("lora")
+    _model_label = _nn.get("model") or ""
     fmt = str(body.get("response_format") or "b64_json")
 
     # ★ 2026-12-06：有统一队列时不在这里切引擎/过闸门（会腰斩正在跑的任务），
@@ -7049,16 +7720,27 @@ async def h_openai_images(request):
     # 2026-12-28: 同一次 n>1 请求内每张 seed 递增，与 h_image 的 seed 派生逻辑一致；
     # 原实现指定 seed 时 n 张共用同一种子，会出 n 张相同图（seed 空串也按未指定处理）。
     base_seed = body.get("seed")
+    _base_seed_int = None
+    if base_seed is not None and str(base_seed) != "":
+        try:
+            _base_seed_int = int(base_seed)
+        except Exception:
+            return web.json_response(
+                {"error": {"message": "seed 必须是整数", "code": "E_INPUT",
+                           "type": "invalid_request_error"}}, status=400)
+    # ★ 2026-12-29 蒸馏加速：与 h_image 同口径（steps/cfg 归一到 accel 配置）
+    _oas, _oac = _nn["steps"], _nn["cfg"]
     for i in range(n):
         # 复用已验证的出图流水线：建 job → 队列/执行器 → 轮询到 done
         job = {
             "id": uuid.uuid4().hex[:12], "state": "queued", "progress": 0,
             "message": "排队中", "error": None, "prompt": prompt,
-            "negative": body.get("negative", d.get("negative", "")),
-            "width": w, "height": h, "steps": steps,
-            "cfg": float(body.get("cfg", d.get("cfg", 3.0))),
-            "lora": body.get("lora"),
-            "seed": (int(base_seed) + i if (base_seed is not None and str(base_seed) != "")
+            "negative": _nn["negative"],
+            "width": w, "height": h, "steps": _oas,
+            "cfg": _oac,
+            "lora": _lora_override,
+            "model": _model_label,
+            "seed": (_base_seed_int + i if _base_seed_int is not None
                      else int(time.time() * 1000 + i * 7919) % (2 ** 31)),
             "created": time.time(), "started": None, "finished": None,
             "image_path": None,
@@ -7073,6 +7755,7 @@ async def h_openai_images(request):
                 "prompt": job["prompt"], "negative": job["negative"],
                 "width": job["width"], "height": job["height"], "steps": job["steps"],
                 "cfg": job["cfg"], "seed": job["seed"], "lora": job.get("lora"),
+                "draft": bool(job.get("draft")),
                 "model": job.get("model"), "index": i, "batch_n": n,
             }, title=(job["prompt"] or "")[:60], job_id=job["id"])
             job.setdefault("meta", {})["task"] = t["id"]
@@ -7112,7 +7795,7 @@ async def h_openai_health(request):
 
 
 async def h_text_plain(request):
-    """POST /api/text/plain {text} | {texts:[...]} → 纯文本降级。
+    """POST /api/text/plain {text} | {texts:[...]} → 纯文本降级（纯 CPU 的 mdplain 转换，不需要 GPU 租约）。
 
     给手机端补渲染器之前用：已经落在会话里的 markdown 历史，
     可以一次性转成一屏能读的纯文本，不用 PC 重跑模型。
@@ -7774,7 +8457,7 @@ async def h_notifications(request):
 
 
 def make_app():
-    app = web.Application(middlewares=[cors, guard],
+    app = web.Application(middlewares=[cors, pub_trace, guard],
                           client_max_size=48 * 1024 * 1024)
     # 任务库初始化 + 回填盘上已有图片 + 把最近任务载入内存
     if jobstore is not None:
@@ -7853,7 +8536,9 @@ def make_app():
     app.router.add_get("/api/favorites/fewshot", h_fewshot)
     app.router.add_post("/api/prompt/assist", h_prompt_assist)
     app.router.add_get("/api/job/{jid}/image", h_job_image)
+    app.router.add_get("/api/job/{jid}/video", h_job_video)
     app.router.add_get("/api/models", h_models)
+    app.router.add_get("/api/image/models", h_image_models)
     app.router.add_post("/api/models/switch", h_models_switch)
     app.router.add_get("/api/events", h_events)
     app.router.add_get("/api/events/ping", h_events_ping)
@@ -7926,6 +8611,11 @@ def main():
     log("wb_api v%s 启动 监听 %s:%d" % (VERSION, host, port))
     # 2026-12-08：令牌不再打印。历史日志里已经泄露过 3 次，这类明文每次重启都会再泄一次。
     log("令牌已就绪（%d 位，只在 config.json 与本机 .pc-bridge.md 里）" % len(TOKEN or ""))
+    # 2026-12-29 审计 API-01：启动时把「公网 token-only 生效档位」写清楚（不打印 token）。
+    _ptf = _public_token_full()
+    log("公网 token-only 权限：%s（WB_PUBLIC_TOKEN_FULL=%s，缺省=只读）"
+        % ("owner/全权限（显式开启）" if _ptf else "只读 public（需设备签名/E2E 才可写）",
+           "1" if _ptf else "0"))
     log("ComfyUI=%s  LLM=%s" % (CFG["comfy"]["base"], CFG["llm"]["base"]))
     web.run_app(make_app(), host=host, port=port, print=None)
 

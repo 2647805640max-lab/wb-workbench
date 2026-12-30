@@ -107,11 +107,17 @@
     return 'gone';
   }
 
+  function fallbackShareUrl(id) { return 'https://example.com/f/' + encodeURIComponent(String(id)); }
   function urlOf(it) {
     if (!it) return '';
     var u = it.url;
-    if (typeof u === 'string' && (/^https?:\/\//i.test(u) || u.charAt(0) === '/')) return u;
-    if (it.id != null && String(it.id) !== '') return 'https://example.com/f/' + encodeURIComponent(String(it.id));
+    if (typeof u === 'string' && u) {
+      /* UI-05（vc96）：只认本站 https://example.com/f/ 开头，或本站相对路径 /f/；
+         其余（http、外域、//host 协议相对）一律丢弃，回落成 https://example.com/f/<id> */
+      if (/^https:\/\/wb\.club\/f\//i.test(u)) return u;
+      if (/^\/f\//.test(u)) return u;
+    }
+    if (it.id != null && String(it.id) !== '') return fallbackShareUrl(it.id);
     return '';
   }
 

@@ -1796,21 +1796,43 @@ async def h_submit(request):
     kind = (body.get("kind") or "").strip()
     idem = (body.get("idem_key") or request.headers.get("Idempotency-Key") or "").strip()
     if kind == "image":
-        p = body.get("params") or {}
+        raw = body.get("params") or {}
+        if not isinstance(raw, dict):
+            return _json({"ok": False, "error": "E_INPUT", "message": "params 必须是对象"}, 400)
+        # 唯一校验入口（与 /api/image 同源）：engine / 数值包络 / LoRA 白名单 / 参照图。
+        # 旧实现只查 prompt 非空、params 原样入队 → 任意 lora_name / resolution=16384 /
+        # ref_paths 指向任意本机文件（media-audit MA-01）。这里必须先归一，非法即 4xx。
+        _norm = getattr(Q.host, "normalize_image", None)
+        if _norm is None:
+            return _json({"ok": False, "error": "E_INTERNAL",
+                          "message": "队列宿主缺少 normalize_image，拒绝未校验的影像任务"}, 500)
+        try:
+            # 参照图解码/缩放可能耗时（MA-12）：不要阻塞事件循环
+            p = await asyncio.to_thread(_norm, raw)
+        except Exception as e:
+            _code = getattr(e, "code", None)
+            if _code:
+                return _json({"ok": False, "error": _code,
+                              "message": getattr(e, "message", str(e))},
+                             getattr(e, "status", 400) or 400)
+            raise
         prompt = (p.get("prompt") or "").strip()
         if not prompt:
             return _json({"ok": False, "error": "E_INPUT", "message": "prompt 不能为空"}, 400)
         try:
-            n = int(p.get("n") or 1)
+            n = int(p.get("n") or raw.get("n") or 1)
         except Exception:
-            n = 1
+            return _json({"ok": False, "error": "E_INPUT", "message": "n 必须是整数"}, 400)
         n = max(1, min(4, n))
+        if p.get("kind") == "video":
+            n = 1
         params_list = []
         for i in range(n):
             params = dict(p)
             params["n"] = 1
             params["index"] = i
             params["batch_n"] = n
+            params["normalized"] = True
             params_list.append(params)
         try:
             made, how = Q.submit_batch_once("image", "image", params_list,

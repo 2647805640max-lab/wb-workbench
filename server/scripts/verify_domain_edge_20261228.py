@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""域名驱动架构优化验收（2026-12-28 23:20）：
+"""域名驱动架构优化验收（2026-12-28 23:20；2026-12-29 task-9 调整）：
   - 同域备用入口 backup.example.com + snap.example.com
   - WAF 边缘拦截未授权 /api/*（放行 health/pair/query-token 图片路径）
   - Cache Rules：status 微缓存(2s/5s) + /api/*、/f/* 绕过；/f 仍 no-store
   - status 响应头 expose/x-wb-resp-ms/server-timing
   - 手机 vc90 与旧入口/新入口健康
+  - 2026-12-29：旧 plain-ip:8443 入口已随 0ae8e12 关停（TCP 拒绝连接，regress 2026-12-29 22:57 实测），
+    原 A3 断言改为 SKIP 并在输出里注明原因（见 main() 的 A3 注释）；其余断言不变。
 运行：python scripts\verify_domain_edge_20261228.py
 退出码 = 失败数>0 ? 1 : 0；不打印 token。
 """
@@ -48,10 +50,15 @@ def req(url, headers=None, timeout=20):
 
 
 def main():
+    skips = []
     # ---- A. 入口 ----
+    # A3 旧入口 203.0.113.10.example.com:8443：2026-12-29 随 0ae8e12 关停（:8443 积极拒绝、:443 可连；
+    # 见 <TMP_DIR>\wb_frontend_audit_20261229\findings\regress.md §3.3）。不再作为 FAIL 断言，记 SKIP + 原因。
+    # 不要把它加回断言：主入口/备用/snap 的健康仍由 A1/A2/A4-A6 覆盖。
+    skips.append("A3 old plain-ip:8443 入口已关停（0ae8e12；2026-12-29 实测 TCP 拒绝连接），不再断言")
+    print("[SKIP] A3 old plain-ip health（https://203.0.113.10.example.com:8443/api/health?lite=1）已随 0ae8e12 关停，跳过")
     for name, url in (("A1 main health", "https://example.com/api/health?lite=1"),
-                      ("A2 backup health", "https://backup.example.com/api/health?lite=1"),
-                      ("A3 old plain-ip health", "https://203.0.113.10.example.com:8443/api/health?lite=1")):
+                      ("A2 backup health", "https://backup.example.com/api/health?lite=1")):
         st, hd, b = req(url)
         try:
             j = json.loads(b.decode("utf-8", "replace"))
@@ -125,7 +132,6 @@ def main():
             return p.returncode, (p.stdout or "") + (p.stderr or "")
         except Exception as e:
             return -1, str(e)
-    skips = []
     rc, out = run(["adb", "get-state"])
     if rc == 0 and "device" in out:
         rc, out = run(["adb", "shell", "dumpsys package com.local.workbench | grep -E 'versionCode=|versionName='"])

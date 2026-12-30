@@ -217,7 +217,7 @@ def write_local_cfg(base: str) -> None:
         "# PC 算力桥接配置（改完保存，插件下次打开生效）\n"
         "base: %s\n"
         "token: %s\n"
-        "model: qwen36\n" % (base, TOKEN),
+        "model: qwen4\n" % (base, TOKEN),
         encoding="utf-8")
 
 

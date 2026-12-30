@@ -16,6 +16,7 @@
   · 全部用同步 sqlite3（本地盘、单进程、写入很少），不引入额外依赖。
 """
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -26,6 +27,15 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent        # 审计 P2-11：默认路径由代码位置派生
 DB_PATH = Path(os.environ.get("WB_JOBS_DB") or (_HERE / "state" / "jobs.db"))
 _LOCK = threading.Lock()
+_LOG = logging.getLogger("wb.jobstore")
+
+# 影像扩展字段（2026-12-29）：只存进 meta JSON，旧库无需 ALTER。
+_META_KEYS = ("engine", "kind", "loras", "ref_ids", "ref_paths", "ref_count",
+              "h3_mode", "duration", "fps", "resolution", "video_path",
+              "poster_path", "video_bytes",
+              # 2026-12-30 OA-02：draft（3 步草案）与 length（H3 实际帧数）此前漏存，
+              # 重启恢复的队列任务会从草案退化成正式 4 步、H3 时长失真。
+              "draft", "length")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -124,6 +134,8 @@ def init():
             _backup_before_migration(c)
         c.executescript(_SCHEMA)
         c.executescript(_FAV_SCHEMA)
+        # 新建库时 _SCHEMA 已带 cfg/model 列；刷新一次，避免下面的 ALTER 重复加列
+        cols = [r[1] for r in c.execute("PRAGMA table_info(jobs)").fetchall()]
         # 迁移：老库没有 golden 列就补上（2026-12-03 点赞功能）
         if "golden" not in cols:
             c.execute("ALTER TABLE jobs ADD COLUMN golden INTEGER DEFAULT 0")
@@ -189,6 +201,10 @@ def upsert(job):
     """把任务当前状态写进库（幂等，随时可调）。"""
     if not job or not job.get("id"):
         return
+    meta = dict(job.get("meta") or {})
+    for k in _META_KEYS:
+        if job.get(k) is not None:
+            meta[k] = job[k]
     row = (
         str(job.get("id")),
         job.get("prompt") or "",
@@ -207,7 +223,7 @@ def upsert(job):
         job.get("started"),
         job.get("finished"),
         job.get("image_path") or "",
-        json.dumps(job.get("meta") or {}, ensure_ascii=False),
+        json.dumps(meta, ensure_ascii=False),
     )
     try:
         with _LOCK, _conn() as c:
@@ -221,9 +237,10 @@ def upsert(job):
                  started=excluded.started, finished=excluded.finished,
                  image_path=excluded.image_path, meta=excluded.meta""", row)
             c.commit()
-    except Exception:
-        # 持久化失败不能影响出图本身
-        pass
+    except Exception as e:
+        # 持久化失败不能影响出图本身，但**不能静默**（OA-03：以前 except: pass，
+        # 上游 _persist 的「job 持久化失败」日志永远不会触发，DB 锁/磁盘满时状态无声丢失）。
+        _LOG.warning("jobstore.upsert 失败（job=%s 状态未落库）：%r", job.get("id"), e)
 
 
 def get(jid):
@@ -243,6 +260,9 @@ def _row_to_job(r):
         j["meta"] = json.loads(j.get("meta") or "{}")
     except Exception:
         j["meta"] = {}
+    for k in _META_KEYS:
+        if k in j["meta"] and (k not in j or j.get(k) in (None, "")):
+            j[k] = j["meta"][k]
     return j
 
 
@@ -284,6 +304,7 @@ def recent(limit=20, only_done=False, with_image_only=False):
             "finished": j.get("finished"),
             "error": j.get("error") or "",
             "has_image": bool(p and Path(p).exists()),
+            "meta": j.get("meta") or {},
         })
     return out
 

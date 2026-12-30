@@ -21,6 +21,7 @@
   PATCH  /api/sessions/{sid}          改标题 {title}
   DELETE /api/sessions/{sid}          删除
 """
+import hashlib
 import json
 import os
 import re
@@ -90,7 +91,12 @@ def load(sid):
         return None
 
 
-def save(sess):
+def save(sess, touch=True, index=True):
+    """写会话文件并更新 index。
+
+    touch=False：不改 updated（清未读不该把会话顶到时间线最前 — OA-01）。
+    index=False：只写会话文件，不重写整张 index（批量操作最后统一写一次）。
+    """
     _ensure()
     sid = _safe_sid(sess.get("id"))
     if not sid:
@@ -100,7 +106,8 @@ def save(sess):
     if len(msgs) > MAX_MSGS:
         sess["messages"] = msgs[-MAX_MSGS:]
     sess["count"] = len(sess["messages"])
-    sess["updated"] = time.time()
+    if touch:
+        sess["updated"] = time.time()
     # ★ 2026-12-06：写盘前把 base64 图换成短引用（imgstore）。
     #   原来一条图消息 99k~186k 字符，会话涨到 708 KB，每轮回放都在烧 prefill。
     #   压缩失败不影响保存（imgstore 内部吞异常，认不出的类型原样保留）。
@@ -110,25 +117,26 @@ def save(sess):
         pass
     _atomic_write(_path(sid), json.dumps(sess, ensure_ascii=False, indent=2))
 
-    idx = [x for x in _read_index() if x.get("id") != sid]
-    item = {"id": sid,
-            "title": sess.get("title") or "未命名",
-            "created": sess.get("created") or sess["updated"],
-            "updated": sess["updated"],
-            "count": sess["count"]}
-    # ★ 2026-12-06 加固：未读标记跟着会话走（index 里也要有，列表才画红点）
-    # ★ 2026-12-09：全文留在会话文件里，**index 只放元数据**。
-    #   以前 index 里塞整个 unread dict；一旦存全文，index 会被几十万字撑爆
-    #   （每次 save 都要重写整张表）。
-    if sess.get("unread"):
-        _u = dict(sess["unread"])
-        _full = _u.pop("text", "") or ""
-        _u["has_text"] = bool(_full)
-        _u["text_chars"] = len(_full)
-        item["unread"] = _u
-    idx.insert(0, item)
-    idx.sort(key=lambda x: x.get("updated") or 0, reverse=True)
-    _write_index(idx[:MAX_SESSIONS])
+    if index:
+        idx = [x for x in _read_index() if x.get("id") != sid]
+        item = {"id": sid,
+                "title": sess.get("title") or "未命名",
+                "created": sess.get("created") or sess["updated"],
+                "updated": sess["updated"],
+                "count": sess["count"]}
+        # ★ 2026-12-06 加固：未读标记跟着会话走（index 里也要有，列表才画红点）
+        # ★ 2026-12-09：全文留在会话文件里，**index 只放元数据**。
+        #   以前 index 里塞整个 unread dict；一旦存全文，index 会被几十万字撑爆
+        #   （每次 save 都要重写整张表）。
+        if sess.get("unread"):
+            _u = dict(sess["unread"])
+            _full = _u.pop("text", "") or ""
+            _u["has_text"] = bool(_full)
+            _u["text_chars"] = len(_full)
+            item["unread"] = _u
+        idx.insert(0, item)
+        idx.sort(key=lambda x: x.get("updated") or 0, reverse=True)
+        _write_index(idx[:MAX_SESSIONS])
     # 2026-12-21：会话历史在 NVMe SSD 上再留一份（Strata 的模型 KV 由引擎 RAM 管理，不能伪造落盘）
     try:
         import history_ssd
@@ -197,21 +205,130 @@ def list_unread(limit=20, max_chars=20000):
 
 
 def clear_unread(sid):
-    """手机看到结果后 ack：把未读标记清掉（会话文件 + index 一起清）。"""
+    """手机看到结果后 ack：把未读标记清掉（会话文件 + index 一起清）。
+
+    2026-12-30 修复：会话文件缺失的幽灵 index 条目（测试遗留，如 diag-img/dsh-*-probe）
+    只在 index 里挂着 unread，旧实现 load() is None 直接 return False → 永远点不掉。
+    现在无论文件是否存在，都从 index 摘掉该 sid 的 unread；返回是否清到东西。
+    """
     sid = _safe_sid(sid)
     if not sid:
         return False
+    had = False
     sess = load(sid)
-    if sess is None:
-        return False
-    had = sess.pop("unread", None) is not None
-    save(sess)                      # save() 会按 sess 重建 index item，unread 自然没了
+    if sess is not None:
+        had = sess.pop("unread", None) is not None
+        if had:
+            # 只清未读：不改 updated、不重写整张 index（下面统一改 index 一次）
+            save(sess, touch=False, index=False)
+    idx = _read_index()
+    dirty = False
+    for it in idx:
+        if it.get("id") == sid and it.get("unread"):
+            it.pop("unread", None)
+            dirty = True
+            had = True
+    if dirty:
+        _write_index(idx)
     return had
 
 
 def unread_count():
     """有多少个会话挂着未读（手机底部/顶部红点用）。"""
     return sum(1 for x in _read_index() if x.get("unread"))
+
+
+def unread_sids(max_items=500):
+    """全部未读会话的 session_id（轻量：只读 index，新→旧），最多 max_items 个。
+
+    2026-12-29 审计 C：count 要真实总数，但正文很长；sids 给前端做「全部已读/逐条已读」，
+    以及判断某个 sid 是否仍未读。不读会话文件，不返回正文。
+    """
+    out = []
+    for it in _read_index():
+        if it.get("unread"):
+            sid = it.get("id")
+            if sid:
+                out.append(sid)
+                if len(out) >= max_items:
+                    break
+    return out
+
+
+def clear_all_unread():
+    """清掉**所有**未读（不是前 20 条）。返回实际清掉的会话数。
+
+    2026-12-29 审计 C：旧实现只清 list_unread() 默认 limit=20 的前 20 条，剩下的一直挂着。
+    """
+    idx = _read_index()
+    cleared = 0
+    dirty = False
+    for it in idx:
+        if not it.get("unread"):
+            continue
+        dirty = True
+        cleared += 1
+        it.pop("unread", None)
+        sid = it.get("id")
+        try:
+            sess = load(sid)
+            if sess is not None and sess.pop("unread", None) is not None:
+                # 批量：每个会话文件只落盘，不逐条重写 index、不改 updated（OA-01）
+                save(sess, touch=False, index=False)
+        except Exception:
+            pass
+    if dirty:
+        _write_index(idx)
+    return cleared
+
+
+def unread_bundle(clear=False, sid="", ver=""):
+    """未读统一响应体（2026-12-29 审计 C）：/api/agent/unread 与 /api/sessions/unread 共用。
+
+    - count     : 真实未读总数（不再被 limit=20 截断）；
+    - unread    : 前 20 条全文（list_unread 的默认 limit）；
+    - hasMore   : total > len(unread)；
+    - sids      : 全部未读 session_id（轻量，最多 500 个）；
+    - ver       : 覆盖 {count, unread, sids} 的 16 位 sha1 前缀；命中 ver 且非 clear → 回 notModified；
+    - clear=True 且无 sid : 清**全部**未读，返回 cleared=实际清掉数（此时 count=0 / unread=[]）；
+    - clear=True 且带 sid : 只清该会话，返回 cleared=0|1 与剩余未读快照。
+    """
+    clear = bool(clear)
+    sid = str(sid or "").strip()
+    cleared = None
+    if clear:
+        if sid:
+            try:
+                cleared = 1 if clear_unread(sid) else 0
+            except Exception:
+                cleared = 0
+        else:
+            cleared = clear_all_unread()
+    try:
+        total = unread_count()
+    except Exception:
+        total = 0
+    items = list_unread(limit=20) if total else []
+    if total < len(items):          # 并发下 index 刚变：count 至少不小于本次返回条数
+        total = len(items)
+    sids = unread_sids(500)
+    has_more = total > len(items)
+    body = {"count": total, "unread": items, "sids": sids}
+    _ver = ""
+    try:
+        _ver = hashlib.sha1(json.dumps(body, sort_keys=True, ensure_ascii=False,
+                                       default=str).encode("utf-8")).hexdigest()[:16]
+    except Exception:
+        pass
+    if _ver and not clear and ver and str(ver) == _ver:
+        # 2026-12-29 审计 C：notModified 也带 count/hasMore/ver（轻量，不带 unread/sids）
+        return {"ok": True, "notModified": True, "ver": _ver, "count": total, "hasMore": has_more}
+    out = {"ok": True, "count": total, "unread": items, "hasMore": has_more, "sids": sids}
+    if _ver:
+        out["ver"] = _ver
+    if clear:
+        out["cleared"] = int(cleared or 0)
+    return out
 
 
 def create(title=""):
@@ -317,16 +434,19 @@ async def h_unread(request):
     2026-12-09：手机断线后界面收不到回复，本质是"结果在 PC 上、前端不去取"。
     这里给一条确定性的接口：连上就调一次，把上次跑完的全文全拿到。
 
-    ?clear=1 → 取完顺手清红点（前端确认已渲染后再调，或直接带上）。
+    2026-12-29 审计 C（与 wb_api.h_agent_unread 同一套 unread_bundle）：
+      count=真实未读总数；unread=前 20 条全文；hasMore/sids/ver；
+      ?clear=1 清全部未读（cleared=清掉数）；?clear=1&sid=<id> 只清该会话；notModified 仍带 count/hasMore/ver。
     """
-    items = list_unread()
-    if (request.query.get("clear") or "").lower() in ("1", "true", "yes"):
-        for x in items:
-            try:
-                clear_unread(x.get("session_id"))
-            except Exception:
-                pass
-    return web.json_response({"ok": True, "count": len(items), "unread": items})
+    q = request.query
+    clear = (q.get("clear") or "").lower() in ("1", "true", "yes")
+    sid = (q.get("sid") or "").strip()
+    ver = q.get("ver") or ""
+    try:
+        payload = unread_bundle(clear=clear, sid=sid, ver=ver)
+    except Exception:
+        return web.json_response({"ok": False, "error": "E_INTERNAL"}, status=500)
+    return web.json_response(payload)
 
 
 async def h_get(request):

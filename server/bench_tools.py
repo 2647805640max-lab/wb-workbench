@@ -24,7 +24,7 @@ import time
 import urllib.request
 
 LLM = "http://127.0.0.1:18102/v1/chat/completions"
-MODEL = "qwen36"
+MODEL = "qwen4"
 
 # ---------------------------------------------------------------- 4 个核心工具（与 tools.py 一致）
 

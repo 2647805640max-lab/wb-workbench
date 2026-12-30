@@ -26,6 +26,9 @@
     unreadCount: 0,
     unreadOpen: {},
     unreadExpanded: false,   /* 2026-12-19 Sprint1：未读结果默认折叠成一行，点开再看 */
+    hasMore: false,          /* vc96：后端 count 是真实总数，unread 只有前 20 条全文 */
+    unreadSids: [],          /* vc96：全部未读 session_id（轻量，最多 500 个） */
+    acking: '',              /* vc96：正在标记已读：'' | 'all' | 'u<idx>' */
     shown: 20,               /* 任务列表分页渲染：默认只画 20 张卡 */
     pageSize: 20,
     res: null,
@@ -220,6 +223,8 @@
     if (u && Array.isArray(u.unread)) {
       T.unread = u.unread;
       T.unreadCount = Number(u.count) || 0;
+      T.hasMore = !!u.hasMore || T.unreadCount > T.unread.length;
+      T.unreadSids = Array.isArray(u.sids) ? u.sids.slice(0, 500) : [];
       T.verUnread = u.ver || '';
       T.unreadAt = 0;
     }
@@ -229,8 +234,8 @@
     lsSet(LS_TASKS, {ver: T.verTasks, counts: T.counts, items: T.tasks, savedAt: Date.now()});
   }
   function saveUnreadCache() {
-    if (!T.verUnread) return;
-    lsSet(LS_UNREAD, {ver: T.verUnread, count: T.unreadCount, unread: T.unread, savedAt: Date.now()});
+    if (!T.verUnread && !(T.unreadAt > 0)) return;
+    lsSet(LS_UNREAD, {ver: T.verUnread, count: T.unreadCount, hasMore: !!T.hasMore, sids: T.unreadSids || [], unread: T.unread, savedAt: Date.now()});
   }
   function applyTasks(j) {
     var items = (j.items || []).slice();
@@ -322,13 +327,20 @@
         if (j.notModified) {
           T.unreadAt = Date.now();
           if (j.count != null) T.unreadCount = Math.max(0, Number(j.count) || 0);
+          if (j.hasMore != null) T.hasMore = !!j.hasMore;
+          if (Array.isArray(j.sids)) T.unreadSids = j.sids.slice(0, 500);
+          renderUnread();
+          syncNavBadge(T.unreadCount);
         } else {
           var arr = (j.unread || j.items || []);
           T.unread = Array.isArray(arr) ? arr.slice() : [];
           var cnt = Number(j.count);
           T.unreadCount = isFinite(cnt) && j.count != null ? Math.max(0, cnt) : T.unread.length;
+          T.hasMore = (j.hasMore != null) ? !!j.hasMore : (T.unreadCount > T.unread.length);
+          if (Array.isArray(j.sids)) T.unreadSids = j.sids.slice(0, 500);
           T.verUnread = j.ver || '';
           T.unreadAt = Date.now();
+          T.unreadOpen = {};
           renderUnread();
           saveUnreadCache();
         }
@@ -404,6 +416,85 @@
   }
 
   /* ---------------- 渲染：未读结果 ---------------- */
+  /* vc96（用户反馈 1）：未读 ack —— 全部已读 ?clear=1；单条已读 ?clear=1&sid=<session_id>。成功后本地清零并落缓存。 */
+  function unreadSidOf(u, idx) {
+    var s = '';
+    if (u) {
+      if (u.session_id != null && u.session_id !== '') s = u.session_id;
+      else if (u.sid != null && u.sid !== '') s = u.sid;
+      else if (u.sessionId != null && u.sessionId !== '') s = u.sessionId;
+    }
+    if ((s === '' || s == null) && T.unreadSids && T.unreadSids.length && idx != null && T.unreadSids[idx] != null) s = T.unreadSids[idx];
+    return String(s == null ? '' : s);
+  }
+  function ackUnread(which) {
+    if (T.acking) return;
+    if (!isConn()) { toast('未连接电脑，稍后再试', 'warn'); return; }
+    var whichStr = String(which == null ? '' : which);
+    var isAll = whichStr === 'all';
+    var idx = -1, sid = '';
+    if (!isAll) {
+      idx = parseInt(whichStr, 10);
+      if (!(idx >= 0)) return;
+      sid = unreadSidOf(T.unread && T.unread[idx], idx);
+      if (!sid) { toast('这条结果没有会话编号，无法单独标记；可点「全部已读」', 'warn'); return; }
+    }
+    T.acking = isAll ? 'all' : ('u' + idx);
+    renderUnread();
+    var url = '/api/pc/sync/unread?clear=1' + (sid ? '&sid=' + encodeURIComponent(sid) : '');
+    C.get(url, { timeout: isAll ? 20000 : 15000 }).then(function (j) {
+      T.acking = '';
+      if (j && j.ok === false) {
+        toast('标记已读失败：' + ((j && (j.message || j.error)) || '未知错误'), 'error');
+        renderUnread();
+        loadUnread(true);
+        return;
+      }
+      /* vc96 修复验收补充：服务端可能 ok:true 但 cleared=0（幽灵/并发）——不能乐观移除 */
+      var _before = Number(T.unreadCount) || 0;
+      var _after = (j && j.count != null && isFinite(Number(j.count))) ? Math.max(0, Number(j.count)) : null;
+      var _cleared = (j && j.cleared != null) ? Number(j.cleared) : null;
+      if (_cleared === 0 && _after != null && !(_after < _before)) {
+        T.verUnread = '';
+        toast('未读没有清掉，正在刷新…', 'warn');
+        renderUnread();
+        loadUnread(true);
+        return;
+      }
+      if (sid) {
+        var out = [];
+        var list = T.unread || [];
+        for (var k = 0; k < list.length; k++) {
+          if (k === idx) continue;
+          if (String(unreadSidOf(list[k], k)) === sid) continue;
+          out.push(list[k]);
+        }
+        T.unread = out;
+        var rem = (j && j.count != null && isFinite(Number(j.count))) ? Math.max(0, Number(j.count)) : Math.max(0, (Number(T.unreadCount) || 0) - 1);
+        T.unreadCount = rem;
+        T.hasMore = rem > T.unread.length;
+        toast('已标为已读', 'ok');
+      } else {
+        T.unread = [];
+        T.unreadCount = 0;
+        T.hasMore = false;
+        T.unreadSids = [];
+        toast('已全部标为已读', 'ok');
+      }
+      T.verUnread = '';
+      T.unreadAt = Date.now();
+      T.unreadOpen = {};
+      renderUnread();
+      syncNavBadge(T.unreadCount);
+      saveUnreadCache();
+    }, function (e) {
+      T.acking = '';
+      toast('标记已读失败：' + ((e && e.message) || '网络错误，请稍后重试'), 'error');
+      renderUnread();
+      loadUnread(true);
+    });
+  }
+
   /* vc91：底部「任务」栏 badge 与未读计数同步（renderUnread 钩子；离开任务页后保留，不回零） */
   function syncNavBadge(count) {
     try {
@@ -440,12 +531,16 @@
     if (box.classList) box.classList.toggle('is-collapsed', !expanded);
     if (!expanded) {
       /* Sprint1（2026-12-19）：未读默认收成一行，把任务列表抢回首屏；点这行再展开原有明细 */
-      var sum = '<button type="button" class="tk-unread__summary" data-unread-toggle="1" aria-expanded="false">' +
+      var ackAllBusy = T.acking === 'all';
+      var sum = '<div class="tk-unread__bar" style="display:flex;align-items:center;gap:6px">' +
+        '<button type="button" class="tk-unread__summary" data-unread-toggle="1" aria-expanded="false" style="flex:1 1 auto;min-width:0">' +
         '<span class="tk-unread__dot" aria-hidden="true"></span>' +
         '<span class="tk-unread__title">' + esc(count) + ' 条未读结果</span>' +
         '<span class="tk-unread__hint">来自电脑 · 点开查看</span>' +
         icon('chevron', 'tk-unread__foldic') +
-        '</button>';
+        '</button>' +
+        '<button type="button" class="tk-btn tk-btn--ghost tk-btn--sm" data-unread-ack="all"' + (ackAllBusy ? ' disabled aria-busy="true"' : '') + ' style="flex:none">' + (ackAllBusy ? '标记中…' : '全部已读') + '</button>' +
+        '</div>';
       if (sum !== lastUnreadHtml || box.hidden) {
         lastUnreadHtml = sum;
         box.hidden = false;
@@ -454,7 +549,9 @@
       return;
     }
     var show = list.slice(0, UNREAD_SHOW);
+    var ackAllBusy2 = T.acking === 'all';
     var h = '<div class="tk-unread__head"><span class="tk-unread__dot" aria-hidden="true"></span><span class="tk-unread__title">' + esc(count) + ' 条未读结果</span><span class="tk-unread__hint">来自电脑的新结果</span>' +
+      '<button type="button" class="tk-btn tk-btn--ghost tk-btn--sm" data-unread-ack="all"' + (ackAllBusy2 ? ' disabled aria-busy="true"' : '') + '>' + (ackAllBusy2 ? '标记中…' : '全部已读') + '</button>' +
       '<button type="button" class="tk-unread__fold" data-unread-toggle="1" aria-expanded="true">收起' + icon('chevron') + '</button></div>';
     if (!show.length) {
       h += '<p class="tk-unread__empty">有新的结果还没看，请到 PC 会话里查看。</p>';
@@ -474,7 +571,8 @@
         h += '<div class="tk-unread__item' + (open ? ' is-open' : '') + '">';
         h += '<div class="tk-unread__row" role="button" tabindex="0" data-unread-idx="' + i + '" aria-expanded="' + (open ? 'true' : 'false') + '">'
           + '<div class="tk-unread__line"><span class="tk-unread__t">' + esc(title) + '</span><span class="tk-unread__at">' + esc(fmtDT(u.at)) + '</span></div>'
-          + '<div class="tk-unread__meta">' + meta.join('') + '<span class="tk-unread__more">' + (open ? '收起' : '展开') + '</span><span class="tk-unread__chev" aria-hidden="true">' + icon('chevron') + '</span></div>'
+          + '<div class="tk-unread__meta">' + meta.join('') + '<span class="tk-unread__more">' + (open ? '收起' : '展开') + '</span><span class="tk-unread__chev" aria-hidden="true">' + icon('chevron') + '</span>'
+          + '<button type="button" class="tk-btn tk-btn--ghost tk-btn--sm tk-unread__ack" data-unread-ack="' + i + '"' + (T.acking === ('u' + i) ? ' disabled aria-busy="true"' : '') + '>' + (T.acking === ('u' + i) ? '标记中…' : '已读') + '</button></div>'
           + (open ? '' : '<div class="tk-unread__preview">' + esc(preview || '（无摘要）') + '</div>')
           + '</div>';
         if (open) {
@@ -955,6 +1053,8 @@
           renderTasks();
           return;
         }
+        var ackWhat = n.getAttribute('data-unread-ack');
+        if (ackWhat != null) { ackUnread(ackWhat); return; }
         if (n.getAttribute('data-unread-toggle')) {
           T.unreadExpanded = !T.unreadExpanded;
           renderUnread();
@@ -1160,7 +1260,7 @@
     });
   }
 
-  global.WBPCTasks = { init: ensureInit, onShow: onShow, onHide: onHide, openDetail: openDetail };
+  global.WBPCTasks = { init: ensureInit, onShow: onShow, onHide: onHide, openDetail: openDetail, refreshAll: refreshAll };
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () { ensureInit(); });
   } else {

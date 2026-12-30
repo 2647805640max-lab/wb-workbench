@@ -761,8 +761,21 @@
     syncComposerVar();                  /* vc91：提示行出现/消失会改变 composer 高度 → 更新 toast 底距变量 */
   }
 
+  /* vc96：conn 变 ok 时把当前非对话视图的数据刷新一次（任务/分享/简报/文件/电脑/影像各自导出的 refresh） */
+  function refreshCurrentViewOnReconnect() {
+    try {
+      if (!S.view || S.view === 'chat' || S.view === 'localimg') return;
+      var api = viewApi(S.view);
+      if (!api) return;
+      if (S.view === 'tasks') { if (typeof api.refreshAll === 'function') api.refreshAll(true); }
+      else if (S.view === 'brief' && typeof api.refresh === 'function') api.refresh(false);
+      else if (typeof api.refresh === 'function') api.refresh(true);
+    } catch (e) { /* 忽略：视图刷新失败不影响重连 */ }
+  }
+
   function onConn() {
     var st = C.state;
+    var cameOnline = (S._connAnnounce !== 'ok' && st.conn === 'ok');
     if (st.conn === 'ok' && st.hs && st.hs.mode) S.knownMode = st.hs.mode;
     updateConnUI();
     syncOfflineBar();                   /* vc91：离线横幅跟随握手状态（电脑页不显示） */
@@ -780,11 +793,12 @@
       refreshPerm();                     /* vc93：握手成功后取真实权限并显示「全部权限 / 只读」 */
       if (!S.restoreDone && !S.messages.length && !S.busy) {
         restoreLast();
-      } else if (S.restoreDone && !S.busy && S.messages.length) {
-        /* 重连/握手刷新后：挂上仍在跑的 job、同步审批 */
+      } else if (S.restoreDone && S.messages.length) {
+        /* 重连/握手刷新后：挂上仍在跑的 job、同步审批（vc96：不再被 S.busy 挡住） */
         checkJobAfterRestore();
         pollPendingOnce(true, S.pendingEpoch);
       }
+      if (cameOnline) refreshCurrentViewOnReconnect();
       obxKick();   /* 2026-12-20：连上了就试着发离线存下的消息（restore 未完成时 obxFlush 会等） */
     } else {
       S.perm = null;
@@ -1153,6 +1167,23 @@
     }
   }
 
+  /* vc96 task-10：对话里出现的生成图（/api/pc/job/image?...）复用 pc-core 的影像本地缓存：
+     命中 IDB → objectURL（离线也能看）；未命中 → 网络取 blob 存 IDB 再换 objectURL。只处理 <img src>。 */
+  function hydrateJobImgs(root) {
+    try {
+      if (!root || !root.querySelectorAll || !C.hydrateImgs) return;
+      var imgs = root.querySelectorAll('img[src]');
+      for (var i = 0; i < imgs.length; i++) {
+        var s = imgs[i].getAttribute('src');
+        if (s && /^\/api\/pc\/job\/image\?/.test(s)) {
+          imgs[i].removeAttribute('src');
+          imgs[i].setAttribute('data-wbsrc', s);
+        }
+      }
+      C.hydrateImgs(root);
+    } catch (e) { /* 忽略：缓存增强失败不影响显示 */ }
+  }
+
   function renderAssistant(a) {
     if (!a || !a.node) return;
     var col = a.node.querySelector('.msg__col');
@@ -1194,6 +1225,7 @@
     }
     col.innerHTML = h;
     if (a.finalized && !streaming) decorateCodeBlocks(col);
+    hydrateJobImgs(col);
   }
 
   function createAssistantNode(a) {
@@ -1212,6 +1244,7 @@
     if (m.role === 'user') {
       var tmp = document.createElement('div');
       tmp.innerHTML = userNodeHTML(m);
+      hydrateJobImgs(tmp);
       var node = tmp.firstElementChild;
       if (!node) return;
       m.node = node;
@@ -2038,7 +2071,8 @@
   }
 
   function checkJobAfterRestore() {
-    if (C.state.conn !== 'ok' || S.busy || !S.sessionId) return;
+    /* vc96：不再用 S.busy 挡 job 补查 —— 流还活着时 SSE 空闲看门狗（45s）会兜底；这里只做 jobChecking/jobCheckAt 去重 */
+    if (C.state.conn !== 'ok' || !S.sessionId) return;
     if (!S.messages.length) return;
     if (S.lastStopAt && Date.now() - S.lastStopAt < 15000) return;
     if (S.jobChecking) return;
@@ -2048,7 +2082,7 @@
     var sid = S.sessionId;
     C.get('/api/pc/agent/job?session_id=' + encodeURIComponent(sid), { timeout: 10000 }).then(function (j) {
       S.jobChecking = false;
-      if (S.busy || S.sessionId !== sid || C.state.conn !== 'ok') return;
+      if (S.sessionId !== sid || C.state.conn !== 'ok') return;
       if (S.lastStopAt && Date.now() - S.lastStopAt < 15000) return;
       var info = jobInfo(j);
       if (!info || info.notFound) return;
@@ -2071,7 +2105,8 @@
     shareInboxPoll();                   /* S1-D：回前台拉本地分享收件箱（本地 LocalServer，不依赖 PC 在线） */
     shareDeepLinkPoll();                /* S1-B：通知点开后消费一次性深链 */
     obxKick();                          /* 2026-12-20：回前台也试一把离线发件箱 */
-    if (C.state.conn !== 'ok' || S.busy || !S.messages.length) return;
+    if (C.state.conn !== 'ok' || !S.messages.length) return;
+    /* vc96：不因 S.busy 提前 return —— 卡住/被杀后回前台也能自己补查 job 接上结果（流活着时由 SSE 看门狗兜底） */
     if (S.lastStopAt && Date.now() - S.lastStopAt < 15000) return;
     checkJobAfterRestore();
     pollPendingOnce(true, S.pendingEpoch);
@@ -2151,7 +2186,10 @@
   /* 2026-12-21：历史会话移到顶栏；手机本地缓存（目录全量 + 最近/打开过的正文），断网可看。 */
   var SESS_LIST_CACHE_KEY = 'wb_sessions_cache_v1';
   var SESS_BODY_CACHE_PREFIX = 'wb_session_body_v1_';
+  var SESS_BODY_META_KEY = 'wb_sessbody_meta_v1';
+  var SESS_BODY_BUDGET = 2500000;          /* UI-02：正文缓存总量预算（字符）；超出按 LRU 淘汰最久未用的 */
   var _histPrefetchRunning = false;
+  var _sessCacheWarned = false;
   function _sessListCacheRead() {
     try { var o = JSON.parse(global.localStorage.getItem(SESS_LIST_CACHE_KEY) || 'null');
       return (o && Array.isArray(o.items)) ? o : null; } catch (e) { return null; }
@@ -2160,20 +2198,86 @@
     try { global.localStorage.setItem(SESS_LIST_CACHE_KEY, JSON.stringify(
       { at: Date.now(), items: (arr || []).slice(0, 200) })); } catch (e) { /* 配额满不阻塞在线 */ }
   }
-  function _sessBodyCachePut(sObj) {
+  function _sessBodyMetaRead() {
     try {
-      if (!sObj || !sObj.id) return;
-      var raw = JSON.stringify(sObj);
-      if (raw.length > 1500000) return;
-      global.localStorage.setItem(SESS_BODY_CACHE_PREFIX + sObj.id, raw);
-    } catch (e) { /* 配额满不阻塞在线 */ }
+      var o = JSON.parse(global.localStorage.getItem(SESS_BODY_META_KEY) || 'null');
+      if (o && typeof o === 'object' && !Array.isArray(o)) return o;
+    } catch (e) { /* 忽略 */ }
+    return {};
+  }
+  function _sessBodyMetaWrite(m) {
+    try { global.localStorage.setItem(SESS_BODY_META_KEY, JSON.stringify(m)); return true; } catch (e) { return false; }
+  }
+  function _sessBodyMetaTotal(m) {
+    var t = 0;
+    for (var k in m) if (Object.prototype.hasOwnProperty.call(m, k)) t += Number(m[k] && m[k].n) || 0;
+    return t;
+  }
+  function _sessBodyCacheWarn() {
+    if (_sessCacheWarned) return;
+    _sessCacheWarned = true;
+    try { if (C.toast) C.toast('本机缓存已满，旧会话缓存已清理', 'warn'); } catch (e) { /* 忽略 */ }
+  }
+  /* 淘汰最久未用的正文，直到总量回到预算内；keepId 是刚写入/刚访问的那条，不动它 */
+  function _sessBodyEvict(meta, keepId) {
+    var keys = [];
+    for (var k in meta) if (Object.prototype.hasOwnProperty.call(meta, k)) keys.push(k);
+    keys.sort(function (a, b) { return (Number(meta[a] && meta[a].at) || 0) - (Number(meta[b] && meta[b].at) || 0); });
+    var total = _sessBodyMetaTotal(meta);
+    for (var i = 0; i < keys.length && total > SESS_BODY_BUDGET; i++) {
+      var id = keys[i];
+      if (id === keepId) continue;
+      total -= Number(meta[id] && meta[id].n) || 0;
+      try { global.localStorage.removeItem(SESS_BODY_CACHE_PREFIX + id); } catch (e2) { /* 忽略 */ }
+      delete meta[id];
+    }
+    return total;
+  }
+  function _sessBodyCachePut(sObj) {
+    if (!sObj || !sObj.id) return;
+    var raw;
+    try { raw = JSON.stringify(sObj); } catch (e) { return; }
+    if (raw.length > 1500000) return;
+    var id = String(sObj.id);
+    var meta = _sessBodyMetaRead();
+    meta[id] = { at: Date.now(), n: raw.length };
+    _sessBodyEvict(meta, id);
+    var ok = false;
+    try { global.localStorage.setItem(SESS_BODY_CACHE_PREFIX + id, raw); ok = true; }
+    catch (e1) {
+      /* 配额不够（实际配额小于预算）：把其它最旧的清掉再试一次；仍失败就放弃本条并提示一次 */
+      _sessBodyEvict(meta, id);
+      try { global.localStorage.setItem(SESS_BODY_CACHE_PREFIX + id, raw); ok = true; } catch (e3) { ok = false; }
+    }
+    if (!ok) {
+      try { global.localStorage.removeItem(SESS_BODY_CACHE_PREFIX + id); } catch (e4) { /* 忽略 */ }
+      delete meta[id];
+      _sessBodyMetaWrite(meta);
+      _sessBodyCacheWarn();
+      return;
+    }
+    if (!_sessBodyMetaWrite(meta)) {
+      try { global.localStorage.removeItem(SESS_BODY_CACHE_PREFIX + id); } catch (e5) { /* 忽略 */ }
+      delete meta[id];
+      _sessBodyCacheWarn();
+    }
   }
   function _sessBodyCacheGet(id) {
-    try { var raw = global.localStorage.getItem(SESS_BODY_CACHE_PREFIX + id);
-      return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+    try {
+      var raw = global.localStorage.getItem(SESS_BODY_CACHE_PREFIX + id);
+      if (!raw) return null;
+      try {
+        var meta = _sessBodyMetaRead();
+        if (meta[id]) meta[id].at = Date.now();
+        else { meta[id] = { at: Date.now(), n: raw.length }; _sessBodyEvict(meta, id); }
+        _sessBodyMetaWrite(meta);
+      } catch (e0) { /* LRU 触摸失败不影响读取 */ }
+      return JSON.parse(raw);
+    } catch (e) { return null; }
   }
   function _sessBodyCacheForget(id) {
     try { global.localStorage.removeItem(SESS_BODY_CACHE_PREFIX + id); } catch (e) {}
+    try { var meta = _sessBodyMetaRead(); if (meta[id]) { delete meta[id]; _sessBodyMetaWrite(meta); } } catch (e2) { /* 忽略 */ }
   }
   function _histInfo(txt) { var n = $('histSyncInfo'); if (n) n.textContent = txt; }
   function _histPrefetch(arr) {
@@ -2444,6 +2548,7 @@
     S.stopRequested = false;
     S.sessionId = '';
     S.sessionPromise = null;
+    if (S.currentMsg && S.currentMsg._rt) { clearTimeout(S.currentMsg._rt); S.currentMsg._rt = null; }   /* UI-11：先清流式渲染定时器再置空 */
     S.messages = [];
     S.currentMsg = null;
     S.attachments.forEach(function (a) { if (a && a.kind === 'file') a.cancelled = true; });
@@ -2455,7 +2560,6 @@
     S.handledPending = {};
     S._pendingToastKey = '';
     if (S.voiceListening) resetVoice();
-    if (S.currentMsg && S.currentMsg._rt) { clearTimeout(S.currentMsg._rt); S.currentMsg._rt = null; }
     renderAttach();
     if (el.input) { el.input.value = ''; autoGrow(); }
     quoteReset();
@@ -2663,6 +2767,7 @@
     setTimeout(function () { try { obxFlush(); } catch (e) { log(e); } }, 0);
   }
   function obxFlush() {
+    if (document.hidden) return;              /* UI-06：后台不 flush 离线发件箱（回前台/连上电脑会 obxKick） */
     if (obxBusy || S.busy || S.restoring || !S.restoreDone) return;
     if (C.state.conn !== 'ok') return;
     try { obxReconcileSettled(); obxReconcileRestored(); } catch (e) { /* 自愈失败不阻塞正常队列 */ }
@@ -3171,7 +3276,7 @@
       onOpen: function () { /* noop */ },
       onEvent: function (o) { handleEvent(a, o); },
       onDone: function () { onStreamEnd(a); }
-    }, signal).then(function () {
+    }, signal, { idleMs: 45000 }).then(function () {
       onStreamEnd(a);
     }, function (e) {
       if (S.stopRequested || a.finalized || a.resuming) return;
@@ -4112,7 +4217,7 @@
    * ======================================================= */
   var VIEWS = ['chat', 'image', 'tasks', 'brief', 'files', 'share', 'computer', 'localimg'];
   var DATA_VIEWS = ['brief', 'files', 'share'];
-  var TOP_TITLE = { image: '生图', tasks: '任务', data: '资料', brief: '资料', files: '资料', share: '资料', computer: '电脑', localimg: '本机生图' };
+  var TOP_TITLE = { image: '影像', tasks: '任务', data: '资料', brief: '资料', files: '资料', share: '资料', computer: '电脑', localimg: '本机生图' };
 
   function inData(v) { return v === 'brief' || v === 'files' || v === 'share'; }
   function mainTabOf(v) {
@@ -4272,6 +4377,8 @@
 
   /* 原生返回键（evaluateJavascript 调用）：① 关电脑状态 Sheet ② 本机生图 → 生图 ③ 非对话 → 对话 ④ false 交原生退出 */
   global.__wbBack = function () {
+    /* DP-01：先关设置/历史会话 Sheet（openHistorySheet 也置 S.sheetOpen；closeSheet 两者都关） */
+    try { if (S.sheetOpen) { closeSheet(); return true; } } catch (eS) { /* 忽略 */ }
     try {
       var mon = global.WBMonitor;
       if (mon && typeof mon.isOpen === 'function' && mon.isOpen()) {
@@ -4409,6 +4516,9 @@
    * S1-D：系统分享收件箱 → 输入区（仅文本切片；本地 /api/pc/share-inbox）
    * ======================================================= */
   var _sharePollBusy = false, _shareShownId = '', _shareFileInflight = '', _shareFilesDone = {};
+  var _shareOffer = null;          /* vc96 SS-06：待确认的系统分享 { id, kind, name, text, mime, it } */
+  var _shareAsked = {};            /* 已询问过的收件箱 id（同一 id 只问一次） */
+  var _shareOfferBusy = false;
   function shareInboxBlobFromB64(b64, mime) {
     var bin = atob(String(b64 || ''));
     var len = bin.length;
@@ -4416,25 +4526,103 @@
     for (var i = 0; i < len; i++) u8[i] = bin.charCodeAt(i);
     return new Blob([u8], { type: mime || 'application/octet-stream' });
   }
+  function shareInboxDelete(id, cb) {
+    try {
+      var p = C.get('/api/pc/share-inbox?action=delete&id=' + encodeURIComponent(String(id || '')), { timeout: 8000 });
+      if (p && p.then) p.then(function () { if (cb) cb(true); }, function () { if (cb) cb(false); });
+      else if (cb) cb(false);
+    } catch (e) { if (cb) cb(false); }
+  }
   function shareInboxTakeFile(it) {
     if (!it || !it.id || _shareFilesDone[it.id] || _shareFileInflight) return;
     _shareFileInflight = it.id;
     C.get('/api/pc/share-inbox?action=get&id=' + encodeURIComponent(it.id), { timeout: 45000 }).then(function (j) {
-      if (!j || !j.ok || !j.item || !j.data) { _shareFileInflight = ''; return; }
+      _shareFileInflight = '';
+      if (!j || !j.ok || !j.item || !j.data) { delete _shareAsked[it.id]; return; }
       var blob = shareInboxBlobFromB64(j.data, it.mime || 'application/octet-stream');
       var name = it.name || ('分享文件-' + String(it.id).slice(-6));
       var file;
       try { file = new File([blob], name, { type: it.mime || blob.type || 'application/octet-stream' }); }
       catch (e) { file = blob; file.name = name; }
       _shareFilesDone[it.id] = true;
-      _shareFileInflight = '';
       var p = addFile(file);
       if (p && p.then) p.then(function () { updateSendBtn(); }, function () {});
-      try { C.get('/api/pc/share-inbox?action=delete&id=' + encodeURIComponent(it.id), { timeout: 8000 }).catch(noop); } catch (e) { /* 忽略 */ }
+      shareInboxDelete(it.id);
       C.toast('已从系统分享加入附件托盘', 'ok');
-    }, function () { _shareFileInflight = ''; });
+    }, function () { _shareFileInflight = ''; delete _shareAsked[it.id]; });
+  }
+  function shareOfferEnsureBar() {
+    if (el.shareOffer) return el.shareOffer;
+    if (!el.composer) return null;
+    var bar = document.createElement('div');
+    bar.id = 'shareOfferBar';
+    bar.hidden = true;
+    bar.style.cssText = 'margin:0 0 8px;padding:8px 10px;border-radius:12px;border:1px solid rgba(90,160,255,.45);background:rgba(90,140,255,.10);color:#dbe6fb;font-size:12.5px;line-height:1.5;display:flex;gap:8px;align-items:center;flex-wrap:wrap;';
+    el.composer.insertBefore(bar, el.composer.firstChild);
+    bar.addEventListener('click', function (ev) {
+      var t = ev.target;
+      while (t && t !== bar && !(t.getAttribute && t.getAttribute('data-share-offer'))) t = t.parentNode;
+      if (!t || t === bar) return;
+      var act = t.getAttribute('data-share-offer');
+      if (act === 'import') shareOfferAccept();
+      else if (act === 'ignore') shareOfferDismiss();
+    });
+    el.shareOffer = bar;
+    return bar;
+  }
+  function shareOfferRender() {
+    var bar = shareOfferEnsureBar();
+    if (!bar) return;
+    if (!_shareOffer) { bar.hidden = true; bar.innerHTML = ''; return; }
+    var o = _shareOffer;
+    var what = (o.kind === 'text') ? ('文本：' + String(o.text || '').replace(/\s+/g, ' ').slice(0, 24)) : ('文件：' + String(o.name || '未命名'));
+    bar.innerHTML = '<span style="flex:1 1 160px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">收到系统分享（' + C.esc(what) + '），要导入吗？</span>'
+      + '<button type="button" data-share-offer="import" style="flex:none;border:1px solid rgba(120,180,255,.5);border-radius:8px;background:transparent;color:#cfe0ff;font-size:12px;padding:3px 10px"' + (_shareOfferBusy ? ' disabled' : '') + '>导入</button>'
+      + '<button type="button" data-share-offer="ignore" style="flex:none;border:1px solid rgba(255,255,255,.22);border-radius:8px;background:transparent;color:inherit;font-size:12px;padding:3px 10px">忽略</button>';
+    bar.hidden = false;
+  }
+  function shareOfferDismiss() {
+    if (!_shareOffer || _shareOfferBusy) return;
+    var id = _shareOffer.id;
+    _shareOffer = null;
+    shareOfferRender();
+    shareInboxDelete(id);
+  }
+  function shareOfferAccept() {
+    if (!_shareOffer || _shareOfferBusy) return;
+    var o = _shareOffer;
+    if (o.kind === 'text') {
+      if (el.input) {
+        if (!el.input.value) el.input.value = String(o.text || '');
+        else insertInputText(String(o.text || ''));
+      }
+      autoGrow(); updateSendBtn(); updateHint(); quoteBarSync();
+      _shareOffer = null;
+      shareOfferRender();
+      shareInboxDelete(o.id);
+      C.toast('已从系统分享导入输入框，可继续编辑', 'ok');
+      try { el.input.focus(); el.input.setSelectionRange(el.input.value.length, el.input.value.length); } catch (e) { /* 忽略 */ }
+      return;
+    }
+    if (o.kind === 'image' || o.kind === 'file') {
+      if (_shareFileInflight) { C.toast('上一个分享文件还在导入，请稍候', 'warn'); return; }
+      _shareOffer = null;
+      shareOfferRender();
+      shareInboxTakeFile(o.it);
+    }
+  }
+  /* 同一 id 只询问一次；已有一条在等确认时不叠加。返回 true 表示本轮不用再看后面的条目 */
+  function shareOfferPropose(it) {
+    if (!it || !it.id) return false;
+    if (_shareOffer) return true;
+    if (_shareAsked[it.id]) return false;
+    _shareAsked[it.id] = 1;
+    _shareOffer = { id: it.id, kind: it.kind, name: it.name || '', text: typeof it.text === 'string' ? it.text : '', mime: it.mime || '', it: it };
+    shareOfferRender();
+    return true;
   }
   function shareInboxPoll() {
+    if (document.hidden) return;               /* UI-06：后台不轮询本地收件箱 */
     if (_sharePollBusy) return;
     _sharePollBusy = true;
     C.get('/api/pc/share-inbox?action=list', { timeout: 8000 }).then(function (j) {
@@ -4443,21 +4631,8 @@
       for (var i = 0; i < j.items.length; i++) {
         var it = j.items[i];
         if (!it || !it.id) continue;
-        if (it.kind === 'text' && it.text) {
-          if (_shareShownId === it.id) continue;
-          if (S.busy) return;
-          if (el.input && !el.input.value) {
-            _shareShownId = it.id;
-            el.input.value = String(it.text);
-            autoGrow(); updateSendBtn(); updateHint();
-            C.toast('已从系统分享导入输入框，可继续编辑', 'ok');
-            try { el.input.focus(); el.input.setSelectionRange(el.input.value.length, el.input.value.length); } catch (e) { /* 忽略 */ }
-          }
-          continue;
-        }
-        if (it.kind === 'image' || it.kind === 'file') {
-          if (!_shareFilesDone[it.id] && !_shareFileInflight) { shareInboxTakeFile(it); return; }
-        }
+        if (it.kind === 'text' && it.text) { if (shareOfferPropose(it)) return; continue; }
+        if (it.kind === 'image' || it.kind === 'file') { if (shareOfferPropose(it)) return; }
       }
     }, function () { _sharePollBusy = false; });
   }
@@ -4467,6 +4642,7 @@
    * ======================================================= */
   var _deepLinkBusy = false;
   function shareDeepLinkPoll() {
+    if (document.hidden) return;             /* UI-06：后台不轮询通知深链 */
     if (_deepLinkBusy) return;
     _deepLinkBusy = true;
     C.get('/api/pc/share-inbox?action=deeplink', { timeout: 8000 }).then(function (j) {

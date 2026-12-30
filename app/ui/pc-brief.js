@@ -385,7 +385,7 @@
     if (S.timer) { clearInterval(S.timer); S.timer = 0; }
   }
 
-  global.WBBrief = { init: init, onShow: onShow, onHide: onHide };
+  global.WBBrief = { init: init, onShow: onShow, onHide: onHide, refresh: refresh };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);

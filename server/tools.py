@@ -2535,6 +2535,46 @@ def _read_start_script(script_name=None):
             m = _re.search(pat, txt)
             if m:
                 out[key] = m.group(1)
+        # 2026-12-30（OA-06）：文本后端已迁 Strata（脚本里没有 -m，而是
+        # `strata launch --preset qwen4-abl-128k ...`）。旧解析只返回 {script} →
+        # model_files_on_disk=[]、model_bytes_total/n_ctx 缺失、面板静默降级。
+        # 这里按 preset 名读 %APPDATA%\Strata\launch-presets\<preset>.json 的 model_path。
+        if "model_file" not in out:
+            _pm = _re.search(r"--preset\s+\"?([^\s\"]+)", txt)
+            if _pm:
+                _preset = _pm.group(1)
+                out["preset"] = _preset
+                try:
+                    import os as _os
+                    _pp = (Path(_os.environ.get("APPDATA") or "")
+                           / "Strata" / "launch-presets" / (_preset + ".json"))
+                    if _pp.is_file():
+                        _pd = json.loads(_pp.read_text(encoding="utf-8"))
+                        _mp = str(_pd.get("model_path") or "")
+                        if _mp:
+                            _p = Path(_mp)
+                            if _p.is_dir():
+                                _gs = [x for x in sorted(_p.glob("*.gguf"))
+                                       if not x.name.lower().startswith("mmproj")]
+                                _label = str(_pd.get("custom_label") or "")
+                                if _label and _gs:
+                                    # 同一目录里同时放着 abliterated 与官方两份 shard：按 preset 标签挑
+                                    _want_abl = "abliterated" in _label.lower()
+                                    _pref = [x for x in _gs
+                                             if ("abliterated" in x.name.lower()) == _want_abl]
+                                    if _pref:
+                                        _gs = _pref
+                                if _gs:
+                                    out["model_file"] = str(_gs[0])
+                            elif _p.exists():
+                                out["model_file"] = str(_p)
+                        if _pd.get("context") and "n_ctx_flag" not in out:
+                            out["n_ctx_flag"] = str(_pd.get("context"))
+                        out["alias"] = out.get("alias") or _pd.get("custom_label") or _preset
+                        if _pd.get("vision"):
+                            out["vision"] = _pd.get("vision")
+                except Exception:
+                    pass
         return out
     return {"script": None, "note": "没找到启动脚本"}
 
@@ -2594,7 +2634,17 @@ def t_runtime_info():
     if mp:
         d = Path(mp).parent
         if d.exists():
+            # 2026-12-30（OA-06）：只统计“这个模型”的文件（主模型分片 + mmproj），
+            # 不再把同目录下另一份模型（如 abliterated 与官方版共目录）也算进去。
+            import re as _re3
+            try:
+                _stem = _re3.sub(r"-\d{5}-of-\d{5}$", "", Path(mp).stem).lower()
+            except Exception:
+                _stem = ""
             for f in sorted(d.glob("*.gguf")):
+                nm = f.name.lower()
+                if _stem and not (nm.startswith(_stem) or nm.startswith("mmproj")):
+                    continue
                 try:
                     files.append({"name": f.name, "bytes": f.stat().st_size})
                 except Exception:
@@ -2766,7 +2816,7 @@ def t_brief_refresh():
             cmdline = 'start "" /b "%s" "%s"' % (_PY310, path)
             subprocess.run(cmdline, shell=True, cwd=_BRIEF_DIR,
                            stdin=subprocess.DEVNULL, stdout=lf, stderr=lf,
-                           timeout=30)
+                           timeout=30, creationflags=0x08000000)
             try:
                 lf.close()
             except Exception:

@@ -194,8 +194,32 @@ def _client_ip(request):
         return "?"
 
 
+# 2026-12-29 审计 API-05：内层路径改为**前缀白名单**（真实存在的 /api/* 路由家族；按 root 匹配：
+# 等于 root 或以 root + "/" 开头）。外层 ECDSA 验签 + 注册表仍是真正的门；这层是纵深防御，
+# 不做最小权限（E2E = owner 等价）：拒绝 /api/e2e、未列出的 /api/*、穿越/编码歧义、非法 query。
+# 注意：手机 Native 代理把 "path?query" 整体放进 inner.p（WbE2EProxy.java:551 -> WbE2E.send(req.target)），
+# 所以**必须允许白名单路径上的 query**（如 /api/agent/unread?clear=1、/api/images?limit=20），
+# 只对 /api/health 的 query 做白名单（仅 lite），因此 /api/health?x=1 会被拒。
+_E2E_PATH_PREFIXES = (
+    "/api/agent", "/api/asr", "/api/auth", "/api/brief", "/api/caps", "/api/chat",
+    "/api/device", "/api/estop", "/api/events", "/api/favorites", "/api/file", "/api/files",
+    "/api/golden", "/api/handoff", "/api/health", "/api/image", "/api/imagegen", "/api/images",
+    "/api/img", "/api/job", "/api/metrics", "/api/mode", "/api/models", "/api/note",
+    "/api/notes", "/api/notifications", "/api/outbox", "/api/prompt", "/api/resource",
+    "/api/reviews", "/api/sessions", "/api/share", "/api/status", "/api/sync",
+    "/api/task_usage", "/api/tasks", "/api/text", "/api/upload", "/api/whoami", "/api/witness",
+)
+# 这些路径的 query 只允许出现的参数名（其余白名单路径允许普通 query）
+_E2E_QUERY_KEYS = {"/api/health": ("lite",)}
+
+
 def _path_ok(p):
-    """inner 路径闸门：必须 /api/ 开头；拒绝对 URL / 目录穿越 / 协议切换 / 控制字符。"""
+    """inner 路径闸门（2026-12-29 审计 API-05）：`/api/` 真实路由前缀白名单 + 严格 query。
+
+    - 必须 `/api/` 开头；路径部分（`?` 之前）必须命中 `_E2E_PATH_PREFIXES` 之一；
+    - 拒绝 `#`、`..`、反斜杠、控制字符/空格、`%2e/%2f/%5c/%00`、`//`、尾斜杠、空 query、多个 `?`；
+    - `/api/health` 的 query 只允许 `lite`（`/api/health?x=1` → False；`/api/health?lite=1` → True）。
+    """
     if not isinstance(p, str) or not p or len(p) > MAX_INNER_PATH:
         return False
     if not p.startswith("/api/"):
@@ -205,11 +229,28 @@ def _path_ok(p):
     if any(ord(c) < 0x20 or ord(c) == 0x7F or c == " " for c in p):
         return False
     low = p.lower()
-    if "%2e" in low or "%5c" in low or "%00" in low:
+    if "%2e" in low or "%2f" in low or "%5c" in low or "%00" in low:
         return False
-    path_part = p.split("?", 1)[0]
-    if "//" in path_part:            # 含开头的 "//host"（协议相对 URL）
+    q = p.find("?")
+    path_part = p if q < 0 else p[:q]
+    query = "" if q < 0 else p[q + 1:]
+    if "?" in query:
         return False
+    if "//" in path_part or path_part.endswith("/"):
+        return False
+    # 路径部分必须命中真实路由前缀白名单
+    if not any(path_part == root or path_part.startswith(root + "/")
+               for root in _E2E_PATH_PREFIXES):
+        return False
+    if q >= 0:
+        if not query:
+            return False
+        allowed = _E2E_QUERY_KEYS.get(path_part)
+        if allowed is not None:
+            for pair in query.split("&"):
+                key = pair.split("=", 1)[0]
+                if key not in allowed:
+                    return False
     return True
 
 
@@ -930,6 +971,15 @@ async def handle_e2e(request):
             pass
         return await ctx.forward(request, op, tran, shared, inner, dev=dev)
     except E2EError as e:
+        # 2026-12-30 基准采集：E2E 拒绝以前完全不留痕（401 时钟错位 / 重放 / 未注册都看不见），
+        # 手机端只表现为「点了没反应、又重发一次」。只补一行日志，不改返回、不改判定。
+        try:
+            ctx.log("E2E 拒绝 %s %s code=%s 方法=%s ip=%s dev=%s"
+                    % (e.code, e.message, e.code, request.method,
+                       _client_ip(request)[:20],
+                       (info or {}).get("dev", "") if isinstance(info, dict) else ""))
+        except Exception:
+            pass
         return _err(e.code, e.message, e.status)
     except asyncio.CancelledError:
         raise

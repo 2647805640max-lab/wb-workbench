@@ -257,7 +257,8 @@
     var meta;
     if (snap) {
       var hm = hmsOf(snap.time_local) || (num(snap.time) != null ? clockFromTs(snap.time) : '');
-      meta = '更新于 ' + (hm || '—') + '（' + (fetchedAt > 0 ? fmtAgo(Math.max(0, now - fetchedAt)) : '—') + '）· 已运行 ' + fmtUptime(snap.uptime_sec) + ' · 每 5 秒刷新';
+      meta = '更新于 ' + (hm || '—') + '（' + (fetchedAt > 0 ? fmtAgo(Math.max(0, now - fetchedAt)) : '—') + '）· 已运行 ' + fmtUptime(snap.uptime_sec) + ' · 每 5 秒刷新' +
+        ((fetchedAt > 0 && (now - fetchedAt) > 120000) ? ' · 上次成功 ' + clockFromTs(fetchedAt) : '');
     } else {
       meta = failures ? '暂时读不到电脑状态 · 正在重试' : '正在读取电脑状态…';
     }
@@ -269,7 +270,7 @@
     return {
       snap: snap, failures: failures, fetchedAt: fetchedAt, openedAt: openedAt, err: err, retryAt: retryAt,
       age: age, stale: stale, level: level, bad: bad, health: health, pill: pill, meta: meta,
-      modeText: mm.modeText, modelText: mm.modelText, modeSub: mm.sub
+      modeText: mm.modeText, modelText: mm.modelText, modeSub: mm.sub, rttMs: num(input.rttMs)
     };
   }
 
@@ -319,6 +320,7 @@
     var ov = vp.overall || { state: 'unknown', cls: 'unknown', text: '' };
     var ovCls = ov.cls || 'unknown';
     var ovText = overallDisplay(ov);
+    var rttHero = num(pc.rttMs);
     var healthCls = (health && (health.cls === 'warn' || health.cls === 'err')) ? health.cls : '';
     var pcLoading = !hasPc && !pcBad;
     var parts = [], tone;
@@ -341,7 +343,7 @@
       parts.push('正在检查外部探针…');
       tone = worse(tone, 'unknown');
     } else if (ovCls === 'ok') {
-      parts.push(tone === 'ok' && !healthCls ? '一切正常' : 'VPS 探针正常');
+      parts.push(tone === 'ok' && !healthCls && !(rttHero != null && rttHero > 1500) ? '一切正常' : 'VPS 探针正常');
     } else if (ovCls === 'warn' || ovCls === 'err') {
       parts.push('外部探针：' + ovText);
       tone = worse(tone, ovCls);
@@ -349,6 +351,8 @@
       parts.push('外部探针未检测');
       tone = worse(tone, 'unknown');
     }
+    if (rttHero != null && rttHero > 3000) { parts.push('链路很慢，操作可能超时'); tone = worse(tone, 'err'); }
+    else if (rttHero != null && rttHero > 1500) { parts.push('链路较慢'); tone = worse(tone, 'warn'); }
     if (pcBad && vpUnreach) tone = 'err';
     return { tone: tone || 'unknown', title: parts.join(' · ') };
   }
@@ -359,6 +363,8 @@
     if (pc && pc.snap) {
       var t = hmsOf(pc.snap.time_local) || (num(pc.snap.time) != null ? clockFromTs(pc.snap.time) : '');
       parts.push('电脑 ' + (t || '—') + (pc.bad ? '（旧）' : ''));
+      /* DP-04：降级展示旧数据时在首屏标注上次成功时间 */
+      if (pc.bad && pc.fetchedAt > 0) parts.push('上次成功 ' + clockFromTs(pc.fetchedAt));
     } else if (pc && pc.bad) {
       parts.push('电脑读取失败');
     } else {
@@ -468,22 +474,45 @@
   var st = {
     inited: false, built: false, shown: false, started: false, root: null,
     openedAt: 0, uiTimer: 0, refreshPending: false, refreshDoneAt: 0, refreshDoneTimer: 0,
+    freshOk: false, waitSince: 0, pcHeld: null,   /* DP-04：本次会话是否成功刷新过；旧缓存暂存；等待起点 */
     lastBannerKey: '', view: null,
     pc: { snap: null, fetchedAt: 0, failures: 0, err: '', samples: [], net: null, inFlight: false, ctl: null, seq: 0, timer: 0, retryAt: 0 },
     vps: { data: null, fetchedAt: 0, failures: 0, err: '', inFlight: false, ctl: null, seq: 0, timer: 0, retryAt: 0 },
-    boundVis: false, boundObs: false, obs: null
+    boundVis: false, boundObs: false, boundNet: false, obs: null
   };
   var el = {};
 
   function q(id) { return st.root ? st.root.querySelector('#' + id) : null; }
 
   function loadCache() {
+    st.waitSince = Date.now();
     try {
       var raw = JSON.parse(global.localStorage.getItem(LS_KEY) || 'null');
       var c = parseCache(raw);
-      if (c.pc) { st.pc.snap = c.pc.data; st.pc.fetchedAt = c.pc.fetchedAt; st.pc.samples = c.pc.samples; }
+      if (c.pc) {
+        var age = Date.now() - c.pc.fetchedAt;
+        /* DP-04：缓存超过 120s 且本次会话还没成功刷新过 → 首帧先骨架/“正在读取电脑状态…”，不拿旧快照当在线；
+           8s 内仍没刷新成功再降级展示旧数据（元信息里带「上次成功 HH:MM:SS」）。 */
+        if (age > 120000 && !st.freshOk) {
+          st.pcHeld = c.pc;
+          /* 兜底：8.2s 后无论 1s 定时器是否在跑（headless/后台可能 document.hidden）都降级展示旧数据 */
+          try {
+            setTimeout(function () {
+              if (st.pcHeld) { releaseHeld(); if (st.built) renderData(); }
+            }, 8200);
+          } catch (eR) { /* 忽略 */ }
+        } else {
+          st.pc.snap = c.pc.data; st.pc.fetchedAt = c.pc.fetchedAt; st.pc.samples = c.pc.samples;
+        }
+      }
       if (c.vps) { st.vps.data = c.vps.data; st.vps.fetchedAt = c.vps.fetchedAt; }
     } catch (e) { /* 损坏缓存忽略 */ }
+  }
+  function releaseHeld() {
+    if (!st.pcHeld) return;
+    var h = st.pcHeld;
+    st.pcHeld = null;
+    st.pc.snap = h.data; st.pc.fetchedAt = h.fetchedAt; st.pc.samples = h.samples;
   }
   function saveCache() {
     try {
@@ -526,8 +555,8 @@
   function realtimeHTML() {
     var S = st.pc, M = mon();
     if (!S.snap) {
-      if (S.failures > 0) return '<div class="comp-empty">电脑状态暂不可用' + (S.err ? '（' + esc(S.err) + '）' : '') + '，正在重试…</div>';
-      return skelGrid(4) + '<div class="comp-note">读取中…</div>';
+      if (S.failures > 0 && !st.pcHeld) return '<div class="comp-empty">电脑状态暂不可用' + (S.err ? '（' + esc(S.err) + '）' : '') + '，正在重试…</div>';
+      return skelGrid(4) + '<div class="comp-note">' + (st.pcHeld ? '正在读取电脑状态…' : '读取中…') + '</div>';
     }
     var snap = S.snap;
     var html = '';
@@ -627,7 +656,7 @@
 
   function linkHTML() {
     var S = st.pc, M = mon();
-    if (!S.snap) return S.failures > 0 ? '<div class="comp-empty">链路数据暂不可用，正在重试…</div>' : skelLines(3) + '<div class="comp-note">读取中…</div>';
+    if (!S.snap) return (S.failures > 0 && !st.pcHeld) ? '<div class="comp-empty">链路数据暂不可用，正在重试…</div>' : skelLines(3) + '<div class="comp-note">' + (st.pcHeld ? '正在读取电脑状态…' : '读取中…') + '</div>';
     var net = S.net || null;
     var html = '<div class="comp-rows">' +
       rowHTML('往返', fmtRtt(net ? net.rttMs : null), false) +
@@ -635,6 +664,9 @@
       rowHTML('CF 缓存', (net && net.cacheStatus) ? net.cacheStatus : 'N/A', true) +
       rowHTML('来源', (net && net.originSrc) ? net.originSrc : 'N/A', true) +
       '</div>';
+    var rttNow = num(net ? net.rttMs : null);
+    if (rttNow != null && rttNow > 3000) html += '<div class="mon-warnline">链路很慢（' + esc(fmtRtt(rttNow)) + '）：操作可能超时</div>';
+    else if (rttNow != null && rttNow > 1500) html += '<div class="mon-warnline">链路较慢（' + esc(fmtRtt(rttNow)) + '）</div>';
     /* 全页唯一一条 sparkline：链路往返 ms（最近 5 分钟，复用 Sheet 的 sparkline + 同一个 60 点采样环） */
     var curRtt = net && num(net.rttMs) != null ? net.rttMs : null;
     var samples = S.samples || [];
@@ -679,13 +711,14 @@
     var c = cfg(), online = '';
     try {
       if (typeof global.navigator !== 'undefined' && typeof global.navigator.onLine === 'boolean') online = global.navigator.onLine ? '在线' : '离线';
+      else online = '未知';
     } catch (e) { /* 忽略 */ }
     var html = '<div class="comp-entries">' +
       '<div class="comp-entry"><span class="mon-chip mon-chip--neutral">主入口</span><span class="comp-entry__url">' + esc(MAIN_URL) + '</span></div>' +
       '<div class="comp-entry"><span class="mon-chip mon-chip--neutral">备用入口</span><span class="comp-entry__url">' + esc(c.backupUrl) + '</span></div>' +
       '</div>';
     html += '<p class="comp-note">自动切换由 App 原生候选顺序处理（example.com → backup.example.com）；本页只读展示，不主动探测主域。' +
-      (online ? '设备网络：' + online + '（仅供参考）。' : '') + '</p>';
+      '设备网络：' + (online || '未知') + '（仅供参考）。</p>';
     return html;
   }
 
@@ -802,7 +835,8 @@
   function updateChrome() {
     if (!st.built) return;
     var now = Date.now();
-    var pc = pcStateOf({ snap: st.pc.snap, failures: st.pc.failures, fetchedAt: st.pc.fetchedAt, openedAt: st.openedAt, err: st.pc.err, retryAt: st.pc.retryAt, now: now });
+    if (st.pcHeld && (st.freshOk || (now - st.waitSince) > 8000)) { releaseHeld(); renderData(); return; }
+    var pc = pcStateOf({ snap: st.pc.snap, failures: st.pcHeld ? 0 : st.pc.failures, fetchedAt: st.pc.fetchedAt, openedAt: st.openedAt, err: st.pcHeld ? '' : st.pc.err, retryAt: st.pc.retryAt, now: now, rttMs: (st.pc.net && num(st.pc.net.rttMs) != null) ? st.pc.net.rttMs : null });
     var vp = vpsStateOf({ data: st.vps.data, failures: st.vps.failures, fetchedAt: st.vps.fetchedAt, openedAt: st.openedAt, err: st.vps.err, retryAt: st.vps.retryAt, now: now });
     st.view = { pc: pc, vp: vp };
     if (el.heroMain) el.heroMain.innerHTML = heroHTML(pc, vp, now);
@@ -875,10 +909,11 @@
     return msg;
   }
   /* cb(errString|null, json, netHeadersResult)；不抛异常 */
-  function fetchOnce(url, cb) {
+  function fetchOnce(url, cb, holder) {
     if (typeof global.fetch !== 'function') { cb('当前环境不支持 fetch', null, null); return; }
     var ctl = null;
     try { if (typeof global.AbortController === 'function') ctl = new global.AbortController(); } catch (e) { ctl = null; }
+    if (holder) holder.ctl = ctl;
     var timeoutHit = false;
     var tmr = setTimeout(function () { timeoutHit = true; if (ctl) { try { ctl.abort(); } catch (e) { /* 忽略 */ } } }, TIMEOUT_MS);
     var t0 = perfNow();
@@ -894,10 +929,12 @@
       return Promise.resolve(r.json()).then(function (j) { return { j: j, net: nh }; });
     }).then(function (res) {
       clearTimeout(tmr);
+      if (holder && holder.ctl === ctl) holder.ctl = null;
       if (!res || !res.j || typeof res.j !== 'object' || Array.isArray(res.j)) { cb('返回格式异常', null, null); return; }
       cb(null, res.j, res.net);
     }).catch(function (e) {
       clearTimeout(tmr);
+      if (holder && holder.ctl === ctl) holder.ctl = null;
       cb(errMsg(e, timeoutHit), null, null);
     });
   }
@@ -926,6 +963,8 @@
     var snap = M.normalize(j);
     st.pc.snap = snap;
     st.pc.fetchedAt = now;
+    st.freshOk = true;
+    st.pcHeld = null;
     st.pc.failures = 0;
     st.pc.err = '';
     st.pc.retryAt = 0;
@@ -982,7 +1021,7 @@
       S.ctl = null;
       if (err) onPcFail(err);
       else onPcOk(j, net);
-    });
+    }, S);
   }
   function pollVps(oneShot) {
     var S = st.vps;
@@ -999,7 +1038,7 @@
       S.ctl = null;
       if (err) onVpsFail(err);
       else onVpsOk(j);
-    });
+    }, S);
   }
 
   function maybeFinishRefresh() {
@@ -1103,6 +1142,13 @@
     if (!st.boundVis) {
       document.addEventListener('visibilitychange', onVisibility);
       st.boundVis = true;
+    }
+    if (!st.boundNet) {
+      st.boundNet = true;
+      try {
+        global.addEventListener('online', function () { if (st.built && st.shown) renderData(); });
+        global.addEventListener('offline', function () { if (st.built && st.shown) renderData(); });
+      } catch (eN) { /* 忽略：只是文案不即时，不影响轮询 */ }
     }
     if (!st.boundObs) {
       var v = document.getElementById('computerView');

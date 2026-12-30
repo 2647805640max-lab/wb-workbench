@@ -7,6 +7,13 @@
 跑法：
     python <WB_ROOT>\\_regress_all.py
 
+参数（2026-12-29 task-9 起显式解析；以前只认子串，`--help` 会被忽略并启动默认全量 -> 进入 preflight 等待）：
+    (无参数)     跑 SUITES 里除 needs_model 之外的全部 + 登记 live 为 SKIP(live)；需要文本模型时先等 300s
+    --offline    只跑不需要模型的套件；**不等待文本模型**（不等 300s），needs_model 标 SKIP(offline)
+    --live       连活体套件一起跑（会切模式/杀服务；影像会话时禁止）
+    --help/-h    只打印用法，退出码 0，不进入 preflight/不跑任何套件
+    未知参数     打印用法 + "未知参数"，退出码 2，不进入 preflight/不跑任何套件
+
 输出：
     终端表格（每个套件的退出码/通过数/耗时）
     state\\manifest\\REGRESSION-<ts>.json（机器可读）
@@ -15,6 +22,7 @@
     0 = 全过
     1 = 有套件失败
     3 = 环境未就绪（文本模型不在场，活体套件被跳过；**不等于代码有缺陷**）
+    2 = 命令行参数错误（未知参数 / --offline 与 --live 同时给）
 
 ★ 不和别的会话打架：
   文本模型可能因为「切出图模式腾显存」而不在场 —— 这里**只等不抢**，
@@ -33,14 +41,12 @@ MANIFEST_DIR = ROOT / "state" / "manifest"
 
 # (脚本, 需要模型吗, 说明)
 SUITES = [
-    ("_test_orch_v2.py", False, "编排 v2 自检：预算/整形/闸门/记忆/路由"),
     ("_test_shape_approval.py", False, "审批工具整形：approval_id/失败原因不许被截断吞掉"),
     ("_test_orch_truthgate.py", False, "证据门/工具路由专项（日志失败例回归）"),
     ("_test_timeline_search.py", False, "时间线混合检索（向量+关键词+新鲜度）"),
     ("_test_quant_bridge.py", True, "量化桥：contracts 产物进库 + agent 优先用本机数据"),
     ("_test_guard_unit.py", False, "编排护栏单测"),
     ("_test_holdings_guard.py", False, "持仓交叉校验 + 写入（临时副本）"),
-    ("_test_news_digest.py", False, "新闻摘要管线"),
     ("agent_selftest.py", True, "agent 直连自测（查不到要诚实）"),
     ("agent_http_test.py", True, "agent HTTP 自测"),
     ("agent_eval.py", True, "agent 评分评测（8 用例 × 4 维度）"),
@@ -51,7 +57,6 @@ SUITES = [
 # 其中 8 个离线（不碰模型/不碰活服务）进主表；13 个活体（会杀 wb_api / 切模式 / 真出图）
 # 走 LIVE_SUITES —— 默认不跑（SKIP(live)），显式 --live 才执行，免得回归把自己服务打断。
 SUITES += [
-    ("_test_accept_resilience.py", False, "accept 容错：40 个 RST 连接后仍可服务"),
     ("_test_blocking_jobs.py", False, "僵尸记录不阻塞队列（_blocking_image_jobs）"),
     ("_test_orch_v3_qwen4.py", False, "Qwen4 编排验收：限额/预算/空答案防御/配置指向"),
     ("_test_phone_outbox.py", False, "PC→工作台 App 出件箱（临时目录）"),
@@ -67,9 +72,13 @@ SUITES += [
     ("_test_estop_contract.py", False, "S1-X 急停：状态持久/写工具拒绝/commit 拒绝/clear/损坏 fail-closed"),
     ("_test_device_auth.py", False, "S1-X 设备握手：配对一次性/HMAC/防重放/public 解锁"),
     ("_test_session_history_cache.py", False, "会话历史 SSD 镜像 + 删除联动 handoff"),
-    ("_test_context_v1.py", False, "动态上下文 v1：truth_gate 多态/打分分桶/预算/handoff/tool_router/轮内护栏"),
-    ("_test_pi_crash_retry.py", False, "Pi 秒崩(0xC0000409)自动重试一次 + 崩溃证据落盘"),
-    ("_test_memory_contract.py", False, "记忆写入契约 mc/1.0：拒绝要响/handoff 槽位闸门/四区体检/探针自清"),
+    ("tests/test_gpu_arbiter_20261230.py", False, "四模型 GPU 仲裁器：租约互斥/切换串行/预算闸门/WAIT_ABANDONED/hold 持久"),
+    ("tests/test_tasks_image_guard_20261230.py", False, "/api/tasks kind=image 校验闸门：非法 LoRA/越界参数/归一 params 入队"),
+    ("tests/test_redteam_fixes_20261230.py", False, "红队 12-30 回归：text 工作区就绪/旧 lora 字段白名单/_resident 过期不短路"),
+    ("tests/test_arbiter_orchestration_20261230.py", False, "仲裁器编排路径：ensure_engine(moss/h3)/预算拒绝/文本已驻留切 text/H3 workspace"),
+    ("tests/test_media_gen_20261229.py", False, "影像线：Qwen/H3/MOSS 工作流/参照图/LoRA/包络/cancel_prompt/WS 关闭"),
+    ("tests/test_media_validation_20261230.py", False, "影像统一校验入口：恶意 LoRA/尺寸/时长/ref_paths 拒绝 + 合法参数归一"),
+    ("tests/reliability/test_pi_opt_20261228.py", False, "Pi 优化回归（arch-docs D-14：此前漏登记）"),
     # v2.0 Phase 1：状态 CAS/终态不可变/副作用账本/队列重试门/迁移备份/WAL/租约（全临时目录）
     ("tests/reliability/test_phase1_reliability.py", False, "v2 Phase1：终态不可变/CAS/幂等副作用账本/重试门/恢复/备份/WAL"),
     ("tests/reliability/test_phase1_tool_governance.py", False, "v2 Phase1 工具治理：中央 estop/公网只读19/holdings 原子写/brief 锁/外发去重"),
@@ -83,6 +92,13 @@ SUITES += [
 
 # (脚本, 说明) —— 活体：打正在跑的服务 / 切出图模式 / 真实出图
 LIVE_SUITES = [
+    ("_test_orch_v2.py", "编排 v2 自检（会写生产 approvals/pending 并探测 18102 — 2026-12-30 从离线移出）"),
+    ("_test_news_digest.py", "新闻摘要管线（POST /api/chat 需要文本模型 — 2026-12-30 从离线移出）"),
+    ("_test_accept_resilience.py", "accept 容错（向运行中 8210 发 240 个 RST — 2026-12-30 从离线移出）"),
+    ("_test_context_v1.py", "动态上下文 v1（写生产 guard_events.jsonl — 2026-12-30 从离线移出）"),
+    ("_test_pi_crash_retry.py", "Pi 秒崩重试（写生产 pi_crashes.jsonl — 2026-12-30 从离线移出）"),
+    ("_test_memory_contract.py", "记忆契约（写生产 lessons/handoff/rejected — 2026-12-30 从离线移出）"),
+    ("_test_outbox_idem.py", "出件箱幂等 HTTP（连运行中的 wb_api 8210 — 2026-12-30 从离线移出）"),
     ("_test_review_fixes.py", "评审 P0 整改（打 /api/agent/approve 等活端点）"),
     ("_test_events_leak.py", "事件流订阅者回收（活 wb_api）"),
     ("_test_favorites.py", "收藏/few-shot/重绘接口（活 wb_api）"),
@@ -104,7 +120,14 @@ LIVE_SUITES = [
 def run(script, timeout=1800):
     t0 = time.time()
     try:
-        p = subprocess.run([PY, str(ROOT / script)], capture_output=True,
+        # tests/ 下的 pytest 风格用例（test_*.py）用 pytest 跑；根目录 _test_*.py 仍直接执行
+        _name = Path(script).name
+        _norm = script.replace("\\", "/")
+        if _name.startswith("test_") and "/reliability/" not in _norm:
+            cmd = [PY, "-m", "pytest", str(ROOT / script), "-q", "-p", "no:cacheprovider"]
+        else:
+            cmd = [PY, str(ROOT / script)]
+        p = subprocess.run(cmd, capture_output=True,
                            text=True, encoding="utf-8", errors="replace",
                            timeout=timeout)
         out = (p.stdout or "") + (p.stderr or "")
@@ -145,6 +168,20 @@ def looks_like_env_failure(out):
     return ""
 
 
+USAGE = """用法：
+  python _regress_all.py [--offline] [--live] [--help]
+
+  (无参数)    跑 SUITES 中不需要文本模型的套件；模型不在场时先等 300s，等不到则 needs_model 标 SKIP(环境)
+  --offline   只跑不需要模型的套件，**不等待文本模型**（不进入 300s preflight 等待）；needs_model 标 SKIP(offline)
+  --live      连活体套件一起跑（会切模式 / 打活服务 / 可能杀 wb_api；影像会话期间禁止使用）
+  --help, -h  打印本用法并退出 0（不进入 preflight、不跑任何套件、不写 manifest）
+  未知参数    打印本用法并以退出码 2 退出（不进入 preflight、不跑任何套件）
+
+退出码：0=全过；1=有套件失败；3=有套件因环境未就绪跳过；2=参数错误
+输出：终端表格 + state\\manifest\\REGRESSION-<ts>.json
+"""
+
+
 def _count(text, word):
     """从输出里数「通过 N 条」这类数字。"""
     import re
@@ -156,15 +193,33 @@ def _count(text, word):
 
 def main():
     args = sys.argv[1:]
+    if any(a in ("--help", "-h") for a in args):
+        print(USAGE)
+        return 0
+    known = {"--offline", "--live"}
+    unknown = [a for a in args if a not in known]
+    if unknown:
+        print("未知参数：%s" % " ".join(unknown))
+        print(USAGE)
+        return 2
     OFFLINE = "--offline" in args        # 只跑不碰模型/活服务的套件
     LIVE = "--live" in args              # 连活体套件一起跑（会切模式/杀服务）
+    if OFFLINE and LIVE:
+        print("--offline 与 --live 不能同时给")
+        print(USAGE)
+        return 2
     print("=" * 100)
     print("回归总闸 · agent 编排相关套件%s%s"
           % ("（--offline）" if OFFLINE else "", "（--live）" if LIVE else ""))
     print("=" * 100)
-    import preflight
-    alive, info = preflight.ensure_text_model(wait_sec=300)
-    print("[preflight] 文本模型在场=%s（等待 %.0fs）" % (alive, info.get("waited_sec", 0)))
+    if OFFLINE:
+        # 2026-12-29 task-9：--offline 不碰模型 → 不再等文本模型 300s（影像会话时文本模型不在场，旧版白等 5 分钟）。
+        alive, info = False, {"waited_sec": 0, "ready": False, "skipped": "--offline"}
+        print("[preflight] --offline：跳过文本模型等待（不探测、不切模式；只跑离线套件）")
+    else:
+        import preflight
+        alive, info = preflight.ensure_text_model(wait_sec=300)
+        print("[preflight] 文本模型在场=%s（等待 %.0fs）" % (alive, info.get("waited_sec", 0)))
     print()
 
     rows = []
@@ -255,6 +310,8 @@ def main():
     ts = time.strftime("%Y%m%d-%H%M%S")
     out = MANIFEST_DIR / ("REGRESSION-%s.json" % ts)
     out.write_text(json.dumps({"ts": ts, "llm_alive": alive,
+                               "llm_checked": (not OFFLINE), "offline": OFFLINE,
+                               "args": args,
                                "rows": rows}, ensure_ascii=False, indent=2),
                    encoding="utf-8")
     print("报告：%s" % out)

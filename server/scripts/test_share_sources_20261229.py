@@ -12,7 +12,10 @@
     本机伪造 X-WB-Origin: public + token POST → 403 E_READONLY；8219 匿名 POST → 401
   * 坏 source / 坏 id（路径、大写、非 hex、数字）/ 不存在 / 目录/越界解析（单测已覆盖越界）→ 4xx 且不新增
   * 旧 {"inbox_name":...} 路径仍通过且原件照旧被移走；source 与 inbox_name 同时给时 source 生效、inbox 原件不动
-  * 吊销后 /f/ 与 download → 410；purge 后副本删除；测后清理并断言 share index items=0、files/=0
+  * 吊销后 /f/ 与 download → 410；purge 后副本删除
+  * 2026-12-29 task-9：零残留断言改为「相对基线」——容忍测前既有的历史条目（如 2 条 revoked 的 vc92 apk 分享），
+    断言测后 index/files 与测前既有集合完全一致、且本测试创建的条目/副本全部清除（不再要求 items==0）。
+    测前基线只记录不判 FAIL（旧版在带历史残留的机器上必假 FAIL 4 项）。
   * 关联的 outbox 测试条目（phone_outbox.add_files 新建）与临时文件全部清理
 
 用法：
@@ -198,10 +201,15 @@ def main(argv=None):
         if not args.skip_public:
             r = proxy("GET", "/api/health")
             check("基线：8219 /api/health 200", r.status == 200, r.status)
-        base_items = len(read_index().get("items") or {})
+        # ---- 相对基线（task-9）：记录测前既有条目/副本；既有残留不判 FAIL，只用于"测后无新增"对比 ----
+        base_items_all = read_index().get("items") or {}
+        base_item_ids = set(base_items_all.keys())
         base_files = files_now()
-        check("基线：share index items=0 且 files/=0（测前无残留）", base_items == 0 and base_files == [],
-              (base_items, base_files))
+        base_files_set = set(base_files)
+        print("INFO 测前既有 share：items=%d %s；files=%d %s（相对基线，不计入残留判定）"
+              % (len(base_item_ids), sorted(base_item_ids)[:5], len(base_files), base_files[:5]))
+        check("基线：share index 可读（items 为 dict）",
+              isinstance(base_items_all, dict), type(base_items_all).__name__)
 
         # ============================================================ 1. 准备真实来源
         r = local("GET", "/api/images?limit=100&only_done=1", token_=True)
@@ -311,8 +319,10 @@ def main(argv=None):
               r.status == 403 and jb.get("error") == "E_READONLY", (r.status, r.text[:120]))
         r = proxy("POST", "/api/share", body={"source": "outbox", "id": oid})
         check("8219 匿名 POST /api/share {source:outbox} → 401", r.status == 401, r.status)
-        check("公网拒写后 share index 仍只有 2 条（未新增）", len(read_index().get("items") or {}) == 2,
-              len(read_index().get("items") or {}))
+        idx_after_reject = set((read_index().get("items") or {}).keys())
+        check("公网拒写后 share index 未新增（= 测前既有 %d 条 + 本测试 2 条）" % len(base_item_ids),
+              idx_after_reject == base_item_ids | {sid_job, sid_out},
+              (len(idx_after_reject), sorted(idx_after_reject - base_item_ids - {sid_job, sid_out})))
 
         # ============================================================ 7. 坏请求全部拒绝
         bad_cases = [
@@ -337,9 +347,14 @@ def main(argv=None):
         r = local("POST", "/api/share", token_=True, body="{not json", headers={"Content-Type": "application/json"})
         check("坏 JSON → 400 E_BAD_JSON", r.status == 400 and (r.json() or {}).get("error") == "E_BAD_JSON",
               (r.status, r.text[:100]))
-        check("坏请求全部被拒后 index 仍只有 2 条、files 仍只有 2 个",
-              len(read_index().get("items") or {}) == 2 and len(files_now()) == 2,
-              (len(read_index().get("items") or {}), files_now()))
+        idx_after_bad = set((read_index().get("items") or {}).keys())
+        files_after_bad = set(files_now())
+        check("坏请求全部被拒后无新增（index = 既有 %d + 2；files = 既有 %d + 2）"
+              % (len(base_item_ids), len(base_files)),
+              idx_after_bad == base_item_ids | {sid_job, sid_out}
+              and files_after_bad == base_files_set | {str(sid_job), str(sid_out)},
+              (len(idx_after_bad), sorted(idx_after_bad - base_item_ids),
+               sorted(files_after_bad - base_files_set)))
         check("坏请求后 job/outbox 源文件仍在",
               job_src.is_file() and outbox_bin.is_file() and outbox_meta.is_file() and src_file.is_file())
 
@@ -423,8 +438,14 @@ def main(argv=None):
         # ============================================================ 11. 零残留
         items_left = read_index().get("items") or {}
         files_left = files_now()
-        check("清理后 share index items=0", len(items_left) == 0, list(items_left))
-        check("清理后 state/share/files/ 为空（0 个文件）", len(files_left) == 0, files_left)
+        leftover_ids = sorted(set(items_left.keys()) - base_item_ids)
+        leftover_files = sorted(set(files_left) - base_files_set)
+        check("清理后 share index 无新增残留（仅剩测前既有 %d 条）" % len(base_item_ids),
+              not leftover_ids and base_item_ids.issubset(set(items_left.keys())),
+              (len(items_left), "leftover_new=" + str(leftover_ids)))
+        check("清理后 state/share/files/ 无新增残留（与测前既有 %d 个一致）" % len(base_files),
+              set(files_left) == base_files_set,
+              ("leftover_new=" + str(leftover_files), "missing_base=" + str(sorted(base_files_set - set(files_left)))))
         check("清理后 outbox 测试条目已删除（bin/json 均不存在）",
               not (OUTBOX_DIR / (str(oid) + ".bin")).exists() and not (OUTBOX_DIR / (str(oid) + ".json")).exists())
         check("测后 job 源文件仍在且 sha256 未变", job_src.is_file() and sha256_file(job_src) == job_sha)

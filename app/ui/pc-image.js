@@ -27,18 +27,45 @@
   var CHAT_POLL_MS = 700;
   var CHAT_WAIT_TIMEOUT_MS = 15 * 60 * 1000;
   var JOB_POLL_MS = 1200;
-  var JOB_TIMEOUT_MS = 10 * 60 * 1000;
+  var JOB_TIMEOUT_MS = 30 * 60 * 1000;
   var JOB_MAX_FAILS = 6;
   var GALLERY_LIMIT = 12;
   var GALLERY_ALL_LIMIT = 100;
   var GOLDEN_LIMIT = 60;
   var GALLERY_STALE_MS = 5000;
   var FAV_STALE_MS = 5000;
-  var DEFAULT_STEPS = 28;
-  var DEFAULT_CFG = 4.5;
+  var DEFAULT_STEPS = 4;
+  var DEFAULT_CFG = 1.0;
+  var DEFAULT_MOSS_LORA = { name: 'moss\\MossM4lfoid.qkvsplit.safetensors', strength: 0.6 };
   var ASSIST_TIMEOUT_MS = 160000;
   var ABORT = { aborted: true };
   var ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+  var MAX_REFS = 4;
+  var ENGINE_META = {
+    moss: { name: 'MOSS', go: '生成', note: '4 步蒸馏加速 · 1024 内画质稳；提示词可用中文。' },
+    qwen21: { name: 'Qwen-Image 2.1', go: '生成', note: '4 步 Lightning · CFG 1：可上传参照图，输出比例跟随第 1 张参照图；无参照为 1024×1024。' },
+    h3: { name: 'MiniMax H3', go: '生成视频', note: 'Turbo 加速 · 图生视频，自带声音；首跑较慢，完成后可直接在页面播放。' }
+  };
+  var LORA_CHOICES = {
+    moss: [
+      { name: DEFAULT_MOSS_LORA.name, label: 'Malfoid 风格' }
+    ],
+    qwen21: [
+      { name: 'qwen21_nsfw\\qwen21_fix_1.0_dora.safetensors', label: 'q21_fix_1.0_dora' },
+      { name: 'qwen21_nsfw\\edit2511_nsfw_scottzilla.safetensors', label: 'edit2511_scottzilla' },
+      { name: 'qwen21_nsfw\\q21_bigbreast_bigbutt.safetensors', label: 'q21_bigbreast_bigbutt' },
+      { name: 'qwen21_nsfw\\q21_breasts_slider_v1.safetensors', label: 'q21_breasts_slider_v1' },
+      { name: 'qwen21_nsfw\\q21_voluptuous_v1.safetensors', label: 'q21_voluptuous_v1' },
+      { name: 'qwen21_nsfw\\q21nsfw_01_f23gg.safetensors', label: 'q21nsfw_01_f23gg' },
+      { name: 'qwen21_nsfw\\q21nsfw_03_runninghub_aio.safetensors', label: 'q21nsfw_03_runninghub_aio' }
+    ],
+    h3: []
+  };
+  function defaultLoraSel() {
+    var o = {};
+    o[DEFAULT_MOSS_LORA.name] = DEFAULT_MOSS_LORA.strength;
+    return { moss: o, qwen21: {}, h3: {} };
+  }
 
   /* ---------------- 状态 ---------------- */
   var S = {
@@ -82,7 +109,17 @@
     galleryTab: 'all',
     assisting: false,
     hintToken: 0,
-    keepAliveOn: false   /* 原生保活计数必须成对：on 只发一次，false 只减一次 */
+    keepAliveOn: false,   /* 原生保活计数必须成对：on 只发一次，false 只减一次 */
+    pageHidden: false,    /* UI-07：App 退后台（document.hidden）时暂停轮询，保活不动 */
+    submitCtl: null,      /* UI-08：/api/pc/image 提交的 AbortController */
+    engine: 'moss',
+    h3Mode: 'i2v',
+    h3Dim: '640x640',
+    h3Dur: 4,
+    h3Steps: 4,
+    refs: [],             /* 参照图 dataURL 数组（最多 4） */
+    refBusy: false,
+    loraSel: defaultLoraSel()
   };
 
   var els = null;
@@ -156,6 +193,7 @@
     if (typeof it !== 'object') return { id: id, prompt: '', negative: '', width: null, height: null, steps: null, cfg: null, seed: null, model: '', favorited: false };
     if (it.has_image === false) return null;
     if (it.state && it.state !== 'done' && it.has_image !== true) return null;
+    var video = (it.kind === 'video' || it.engine === 'h3');
     return {
       id: id,
       prompt: it.prompt ? String(it.prompt) : '',
@@ -166,6 +204,14 @@
       cfg: it.cfg != null ? it.cfg : null,
       seed: it.seed != null ? it.seed : null,
       model: it.model ? String(it.model) : '',
+      engine: it.engine ? String(it.engine) : '',
+      kind: video ? 'video' : 'image',
+      has_video: !!it.has_video || (video && !!it.video_url),
+      video_url: it.video_url ? String(it.video_url) : '',
+      h3Mode: (it.h3_mode === 'i2v' || it.h3_mode === 't2v' || it.h3_mode === 'r2v') ? it.h3_mode : '',
+      duration: it.duration != null ? it.duration : null,
+      ref_count: it.ref_count || 0,
+      loras: it.loras || [],
       favorited: !!it.favorited
     };
   }
@@ -213,6 +259,226 @@
     return null;
   }
 
+  /* ---------------- 影像：引擎 / 参照图 / LoRA 控件 ---------------- */
+  function engMeta(k) { return ENGINE_META[k] || ENGINE_META.moss; }
+  function loraChoices(k) { return LORA_CHOICES[k] || []; }
+  function loraSel(k) { if (!S.loraSel[k]) S.loraSel[k] = {}; return S.loraSel[k]; }
+  function selectedLoras() {
+    var sel = loraSel(S.engine);
+    var list = loraChoices(S.engine);
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var n = list[i].name;
+      if (Object.prototype.hasOwnProperty.call(sel, n)) {
+        out.push({ name: n, strength: Math.round(clampNum(sel[n], 0, 1.5) * 100) / 100 });
+      }
+    }
+    return out.slice(0, 3);
+  }
+  function isVideoItem(item) {
+    return !!(item && (item.kind === 'video' || item.engine === 'h3' || item.has_video));
+  }
+  function isDefaultMossLoras(list) {
+    return !!(list && list.length === 1 && list[0].name === DEFAULT_MOSS_LORA.name
+      && Math.abs(Number(list[0].strength) - DEFAULT_MOSS_LORA.strength) < 0.0001);
+  }
+  /* 复现时把作品实际用过的用户 LoRA 回填到勾选状态。
+     Qwen 的 loras 是精确清单（空 = 没选）；MOSS 空列表按旧默认处理（不覆盖当前勾选）。 */
+  function applyItemLoras(item) {
+    var src = (item && item.loras) || [];
+    var known = loraChoices(S.engine);
+    function pickKnown() {
+      var out = {};
+      for (var i = 0; i < src.length; i++) {
+        var nm = src[i] && src[i].name;
+        for (var k = 0; k < known.length; k++) {
+          if (known[k].name === nm) out[nm] = Math.round(clampNum(src[i].strength, 0, 1.5) * 100) / 100;
+        }
+      }
+      return out;
+    }
+    if (S.engine === 'qwen21') S.loraSel.qwen21 = pickKnown();
+    else if (S.engine === 'moss' && src.length) {
+      var m = pickKnown();
+      if (Object.keys(m).length) S.loraSel.moss = m;
+    }
+  }
+  function refLimit() { return S.engine === 'h3' ? 1 : MAX_REFS; }
+  function updateRefNote() {
+    var note = byId('imRefNote');
+    if (!note) return;
+    if (S.engine === 'qwen21') {
+      note.textContent = S.refs.length ? ('已选 ' + S.refs.length + '/' + MAX_REFS + ' 张；输出比例跟随第 1 张') : '可选：最多 4 张。第 1 张决定输出比例与尺寸；不传则文生图 1024×1024。';
+    } else if (S.engine === 'h3') {
+      var need = S.h3Mode !== 't2v';
+      note.textContent = S.h3Mode === 'i2v' ? (need ? '上传 1 张图作首帧；生成视频会从这张图动起来。' : '上传 1 张首帧图。')
+        : (S.h3Mode === 'r2v' ? '上传 1 张角色/场景参照图，用来锁定身份与风格。' : '文生视频：不强制上传参照图。');
+    } else {
+      note.textContent = '';
+    }
+  }
+  function renderRefStrip() {
+    var box = byId('imRefStrip');
+    if (!box) return;
+    var max = refLimit();
+    var h = '';
+    for (var i = 0; i < S.refs.length; i++) {
+      h += '<div class="im-refthumb"><img src="' + esc(S.refs[i]) + '" alt="参照图 ' + (i + 1) + '">'
+        + '<button type="button" class="im-refdel" data-refdel="' + i + '" aria-label="移除参照图 ' + (i + 1) + '">×</button></div>';
+    }
+    box.innerHTML = h;
+    var pick = byId('imRefPick');
+    if (pick) {
+      pick.disabled = !!(S.refBusy || S.refs.length >= max);
+      pick.textContent = S.refBusy ? '处理中…' : (S.refs.length >= max ? '已达上限' : '＋ 上传参照图');
+    }
+    updateRefNote();
+  }
+  function fileToRef(file) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onerror = function () { reject(new Error('读取文件失败')); };
+      fr.onload = function () {
+        var img = new Image();
+        img.onerror = function () { reject(new Error('不是可识别的图片')); };
+        img.onload = function () {
+          try {
+            var mw = img.naturalWidth || img.width;
+            var mh = img.naturalHeight || img.height;
+            if (!mw || !mh) throw new Error('图片尺寸无效');
+            var sc = Math.min(1, 1024 / Math.max(mw, mh));
+            var w = Math.max(1, Math.round(mw * sc));
+            var hh = Math.max(1, Math.round(mh * sc));
+            var cv = doc.createElement('canvas');
+            cv.width = w; cv.height = hh;
+            var ctx = cv.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, hh);
+            ctx.drawImage(img, 0, 0, w, hh);
+            var url = cv.toDataURL('image/jpeg', 0.82);
+            if (url.length > 1200000) url = cv.toDataURL('image/jpeg', 0.68);
+            resolve(url);
+          } catch (e) { reject(e); }
+        };
+        img.src = String(fr.result || '');
+      };
+      fr.readAsDataURL(file);
+    });
+  }
+  function addRefFiles(files) {
+    var list = [];
+    for (var i = 0; i < (files ? files.length : 0); i++) list.push(files[i]);
+    if (!list.length || S.refBusy || S.busy) return;
+    if (S.refs.length >= refLimit()) { toast('参照图已达上限', 'info'); return; }
+    S.refBusy = true;
+    renderRefStrip();
+    function next() {
+      if (!list.length || S.refs.length >= refLimit()) {
+        S.refBusy = false; renderRefStrip(); return;
+      }
+      var f = list.shift();
+      fileToRef(f).then(function (url) {
+        var total = 0;
+        for (var k = 0; k < S.refs.length; k++) total += S.refs[k].length;
+        if (total + url.length > 3000000) {
+          toast('参照图总量过大，请少选几张或换小图', 'error');
+        } else if (S.refs.length < refLimit()) {
+          S.refs.push(url);
+        }
+        next();
+      }, function (e) {
+        toast('参照图读取失败：' + (e && e.message ? e.message : '格式不支持'), 'error');
+        next();
+      });
+    }
+    next();
+  }
+  function renderLoraList() {
+    var box = byId('imLoraList');
+    if (!box) return;
+    var list = loraChoices(S.engine);
+    if (!list.length) { box.innerHTML = '<p class="im-loramuted">此模型暂无用户 LoRA</p>'; return; }
+    var sel = loraSel(S.engine);
+    var h = '';
+    for (var i = 0; i < list.length; i++) {
+      var n = list[i].name;
+      var on = Object.prototype.hasOwnProperty.call(sel, n);
+      var v = on ? sel[n] : 0.6;
+      var cid = 'imLoraCb' + i;
+      h += '<div class="im-lora' + (on ? ' is-on' : '') + '">'
+        + '<input type="checkbox" id="' + cid + '" data-lora-check="' + esc(n) + '"' + (on ? ' checked' : '') + '>'
+        + '<label for="' + cid + '">' + esc(list[i].label) + '</label>'
+        + '<input type="range" min="0" max="1.5" step="0.05" value="' + Number(v).toFixed(2) + '" data-lora-range="' + esc(n) + '"' + (on ? '' : ' disabled') + ' aria-label="强度">'
+        + '<span class="im-lora__v" data-lora-val="' + esc(n) + '">' + Number(v).toFixed(2) + '</span>'
+        + '</div>';
+    }
+    box.innerHTML = h;
+    var badge = byId('imLoraBadge');
+    if (badge) badge.textContent = S.engine === 'qwen21' ? 'Lightning 4步已自动叠加' : '4步蒸馏已自动叠加';
+  }
+  function updateH3UI() {
+    /* r2v 固定走 4 步 ref2v Turbo（后端 h3_steps 也强制 4），速度档不能显示成 8 步 */
+    var speedShown = (S.h3Mode === 'r2v') ? '4' : String(S.h3Steps);
+    var groups = [['imH3Mode', 'data-h3mode', S.h3Mode], ['imH3Ratio', 'data-h3ratio', S.h3Dim],
+                  ['imH3Dur', 'data-h3dur', String(S.h3Dur)], ['imH3Speed', 'data-h3steps', speedShown]];
+    for (var g = 0; g < groups.length; g++) {
+      var root = byId(groups[g][0]);
+      if (!root) continue;
+      var btns = root.querySelectorAll('[' + groups[g][1] + ']');
+      for (var i = 0; i < btns.length; i++) {
+        var on = btns[i].getAttribute(groups[g][1]) === groups[g][2];
+        if (on) btns[i].classList.add('is-on'); else btns[i].classList.remove('is-on');
+        btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+    }
+    updateRefNote();
+  }
+  function syncEngineUI() {
+    var eng = S.engine || 'moss';
+    if (!els || !els.page) return;
+    var eb = byId('imEngines');
+    if (eb) {
+      var bs = eb.querySelectorAll('[data-engine]');
+      for (var i = 0; i < bs.length; i++) {
+        var on = bs[i].getAttribute('data-engine') === eng;
+        if (on) bs[i].classList.add('is-on'); else bs[i].classList.remove('is-on');
+        bs[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+    }
+    var neg = byId('imNegField'); if (neg) neg.hidden = eng !== 'moss';
+    var refBox = byId('imRefBox'); if (refBox) refBox.hidden = eng === 'moss';
+    var h3 = byId('imH3Box'); if (h3) h3.hidden = eng !== 'h3';
+    var lb = byId('imLoraBox'); if (lb) lb.hidden = eng === 'h3';
+    var rb = byId('imRatioBox'); if (rb) rb.hidden = eng !== 'moss';
+    var cb = byId('imCountBox'); if (cb) cb.hidden = eng === 'h3';
+    var adv = byId('imAdv'); if (adv) adv.hidden = eng !== 'moss';
+    var note = byId('imMediaNote'); if (note) note.textContent = engMeta(eng).note;
+    var inp = byId('imRefInput');
+    if (inp) { inp.multiple = (eng === 'qwen21'); inp.setAttribute('accept', 'image/*'); }
+    var rl = byId('imRefLabel'); if (rl) rl.textContent = eng === 'qwen21' ? '参照图（可多张）' : '首帧 / 参照图';
+    if (els.prompt) {
+      els.prompt.setAttribute('placeholder', eng === 'h3' ? '描述镜头、动作、场景与声音…' : (eng === 'qwen21' ? '描述画面；有参照图时可写“把…换成…”…' : '一句话描述要生成的画面…'));
+    }
+    if (eng === 'h3' && S.refs.length > 1) S.refs = S.refs.slice(0, 1);
+    renderRefStrip();
+    renderLoraList();
+    updateH3UI();
+    updateRatioUI();
+    updateCountUI();
+    renderGo();
+    renderHint();
+  }
+  function setEngine(key) {
+    if (S.busy || !ENGINE_META[key] || S.engine === key) return;
+    S.engine = key;
+    S.formErr = '';
+    S.error = '';
+    S.current = null;
+    S.dim = null;
+    syncEngineUI();
+    renderStage();
+  }
+
   /* ---------------- 模板 ---------------- */
   function template() {
     return ''
@@ -220,12 +486,17 @@
       + '  <button type="button" class="im-local" id="imLocal" onclick="window.__wbOpenLocalImg && window.__wbOpenLocalImg()" title="用手机本地算力出图（local-t2i），不占用电脑">'
       + '    <span class="im-local__t">本机生图</span><span class="im-local__d">手机本地算力 · local-t2i · 不占电脑</span><span class="im-local__go">去本机生图 ›</span>'
       + '  </button>'
+      + '  <div class="im-engines" id="imEngines" role="tablist" aria-label="影像模型">'
+      + '    <button type="button" class="im-engine is-on" data-engine="moss" role="tab" aria-selected="true"><b>MOSS</b><span>4步出图</span></button>'
+      + '    <button type="button" class="im-engine" data-engine="qwen21" role="tab" aria-selected="false"><b>Qwen 2.1</b><span>4步 · 参照图</span></button>'
+      + '    <button type="button" class="im-engine" data-engine="h3" role="tab" aria-selected="false"><b>MiniMax H3</b><span>图生视频</span></button>'
+      + '  </div>'
       + '  <div class="im-stage" id="imStage" aria-live="polite"></div>'
       + '  <section class="im-batch" id="imBatch" aria-label="本批任务" hidden>'
       + '    <div class="im-batch__head"><span class="im-batch__title">本批任务</span><span class="im-batch__count" id="imBatchCount"></span></div>'
       + '    <div class="im-batch__list" id="imBatchList"></div>'
       + '  </section>'
-      + '  <section class="im-form" aria-label="生图设置">'
+      + '  <section class="im-form" aria-label="影像设置">'
       + '    <div class="im-field">'
       + '      <div class="im-field__head">'
       + '        <label class="im-label" for="imPrompt">画面描述</label>'
@@ -234,11 +505,42 @@
       + '      <textarea id="imPrompt" class="im-prompt" rows="2" placeholder="一句话描述要生成的画面…" enterkeyhint="done" autocomplete="off" spellcheck="false" maxlength="2000" aria-label="画面描述"></textarea>'
       + '      <p class="im-assist-note" id="imAssistNote" hidden></p>'
       + '    </div>'
-      + '    <div class="im-field">'
+      + '    <div class="im-field" id="imNegField">'
       + '      <label class="im-label" for="imNeg">负面提示词</label>'
       + '      <textarea id="imNeg" class="im-prompt im-prompt--neg" rows="1" placeholder="不想出现的元素（可选）…" enterkeyhint="done" autocomplete="off" spellcheck="false" maxlength="1000" aria-label="负面提示词"></textarea>'
       + '    </div>'
-      + '    <div class="im-group">'
+      + '    <div class="im-group im-refbox" id="imRefBox" hidden>'
+      + '      <div class="im-refhead"><span class="im-label" id="imRefLabel">参照图</span><button type="button" class="im-refpick" id="imRefPick">＋ 上传参照图</button><input type="file" id="imRefInput" accept="image/*" multiple hidden></div>'
+      + '      <div class="im-refstrip" id="imRefStrip"></div>'
+      + '      <p class="im-refnote" id="imRefNote"></p>'
+      + '    </div>'
+      + '    <div class="im-h3box" id="imH3Box" hidden>'
+      + '      <div class="im-group"><span class="im-label">视频方式</span><div class="im-chips im-chips--h3" id="imH3Mode" role="group" aria-label="视频方式">'
+      + '        <button type="button" class="im-chip is-on" data-h3mode="i2v" aria-pressed="true">首帧动起来</button>'
+      + '        <button type="button" class="im-chip" data-h3mode="t2v" aria-pressed="false">文生视频</button>'
+      + '        <button type="button" class="im-chip" data-h3mode="r2v" aria-pressed="false">参照锁角色</button>'
+      + '      </div></div>'
+      + '      <div class="im-group"><span class="im-label">画面比例</span><div class="im-chips im-chips--ratio" id="imH3Ratio" role="group" aria-label="视频比例">'
+      + '        <button type="button" class="im-chip" data-h3ratio="480x640" aria-pressed="false"><span class="im-chip__k">竖屏</span><span class="im-chip__v">480×640</span></button>'
+      + '        <button type="button" class="im-chip is-on" data-h3ratio="640x640" aria-pressed="true"><span class="im-chip__k">方形</span><span class="im-chip__v">640×640</span></button>'
+      + '        <button type="button" class="im-chip" data-h3ratio="640x480" aria-pressed="false"><span class="im-chip__k">横屏</span><span class="im-chip__v">640×480</span></button>'
+      + '      </div></div>'
+      + '      <div class="im-group"><span class="im-label">时长</span><div class="im-chips im-chips--n" id="imH3Dur" role="group" aria-label="视频时长">'
+      + '        <button type="button" class="im-chip" data-h3dur="3" aria-pressed="false">约 3 秒</button>'
+      + '        <button type="button" class="im-chip is-on" data-h3dur="4" aria-pressed="true">约 4 秒</button>'
+      + '        <button type="button" class="im-chip" data-h3dur="5" aria-pressed="false">约 5 秒</button>'
+      + '      </div></div>'
+      + '      <div class="im-group"><span class="im-label">速度</span><div class="im-chips im-chips--n" id="imH3Speed" role="group" aria-label="H3 速度档">'
+      + '        <button type="button" class="im-chip is-on" data-h3steps="4" aria-pressed="true">4 步极速</button>'
+      + '        <button type="button" class="im-chip" data-h3steps="8" aria-pressed="false">8 步稳</button>'
+      + '      </div></div>'
+      + '      <p class="im-refnote">H3 生成的视频自带声音；首跑需加载大模型，约 2–8 分钟。</p>'
+      + '    </div>'
+      + '    <div class="im-lorabox" id="imLoraBox">'
+      + '      <div class="im-lorahead"><span class="im-label">LoRA 叠加</span><span class="im-lorabadge" id="imLoraBadge">4步加速已自动叠加</span></div>'
+      + '      <div class="im-loralist" id="imLoraList"></div>'
+      + '    </div>'
+      + '    <div class="im-group" id="imRatioBox">'
       + '      <span class="im-label" id="imRatioLabel">比例</span>'
       + '      <div class="im-chips im-chips--ratio" id="imRatio" role="group" aria-labelledby="imRatioLabel">'
       + '        <button type="button" class="im-chip is-on" data-ratio="1:1" aria-pressed="true"><span class="im-chip__k">1:1</span><span class="im-chip__v">1024×1024</span></button>'
@@ -246,7 +548,7 @@
       + '        <button type="button" class="im-chip" data-ratio="3:2" aria-pressed="false"><span class="im-chip__k">横图</span><span class="im-chip__v">1216×832</span></button>'
       + '      </div>'
       + '    </div>'
-      + '    <div class="im-group im-group--inline">'
+      + '    <div class="im-group im-group--inline" id="imCountBox">'
       + '      <span class="im-label" id="imCountLabel">张数</span>'
       + '      <div class="im-chips im-chips--n" id="imCount" role="group" aria-labelledby="imCountLabel">'
       + '        <button type="button" class="im-chip is-on" data-n="1" aria-pressed="true">1 张</button>'
@@ -258,12 +560,13 @@
       + '    <details class="im-adv" id="imAdv">'
       + '      <summary class="im-adv__sum"><span>高级</span>' + icon('chevron') + '</summary>'
       + '      <div class="im-adv__grid">'
-      + '        <label class="im-mini" for="imSteps"><span class="im-mini__k">步数</span><input class="im-input" id="imSteps" type="number" min="1" max="60" step="1" value="28" inputmode="numeric" autocomplete="off"></label>'
-      + '        <label class="im-mini" for="imCfg"><span class="im-mini__k">CFG</span><input class="im-input" id="imCfg" type="number" min="0" max="20" step="0.5" value="4.5" inputmode="decimal" autocomplete="off"></label>'
+      + '        <label class="im-mini" for="imSteps"><span class="im-mini__k">步数</span><input class="im-input" id="imSteps" type="number" min="1" max="60" step="1" value="4" inputmode="numeric" autocomplete="off"></label>'
+      + '        <label class="im-mini" for="imCfg"><span class="im-mini__k">CFG</span><input class="im-input" id="imCfg" type="number" min="0" max="20" step="0.5" value="1" inputmode="decimal" autocomplete="off"></label>'
       + '        <label class="im-mini" for="imSeed"><span class="im-mini__k">种子</span><input class="im-input" id="imSeed" type="text" inputmode="numeric" placeholder="留空随机" maxlength="12" autocomplete="off"></label>'
       + '      </div>'
-      + '      <p class="im-adv__note">步数 1–60，CFG 0–20；种子留空则每次随机。</p>'
+      + '      <p class="im-adv__note">MOSS 默认 4 步 / CFG 1.0（>12 步按加速档 4 步执行）；种子留空则每次随机。</p>'
       + '    </details>'
+      + '    <p class="im-medianote" id="imMediaNote"></p>'
       + '    <p class="im-hint" id="imHint" hidden></p>'
       + '    <button class="im-go" id="imGo" type="button" disabled aria-busy="false" title="先与电脑握手">'
       + icon('sparkles') + '<span id="imGoLabel">生成</span>'
@@ -367,6 +670,7 @@
     renderHint();
     updateSaveBtn();
     updatePanelCounts();
+    syncEngineUI();
   }
 
   function ensureInit() {
@@ -478,14 +782,39 @@
       seed = parseInt(seedRaw, 10);
       if (!isFinite(seed)) return { error: '种子请填 0–999999999999 的整数，或留空随机' };
     }
+    var eng = S.engine || 'moss';
+    if (eng === 'qwen21') {
+      if (S.refBusy) return { error: '参照图还在处理，稍等一下' };
+      return {
+        engine: 'qwen21', negative: '', width: 1024, height: 1024,
+        steps: 4, cfg: 1.0, seed: seed, n: clampNum(S.n, 1, 4),
+        refs: S.refs.slice(0, MAX_REFS), loras: selectedLoras()
+      };
+    }
+    if (eng === 'h3') {
+      if (S.refBusy) return { error: '参照图还在处理，稍等一下' };
+      if (S.h3Mode !== 't2v' && !S.refs.length) {
+        return { error: S.h3Mode === 'i2v' ? '首帧动起来：先上传 1 张图作为首帧' : '参照锁角色：先上传 1 张角色/场景参照图' };
+      }
+      var hp = String(S.h3Dim || '640x640').split('x');
+      var hw = parseInt(hp[0], 10) || 640, hhh = parseInt(hp[1], 10) || 640;
+      return {
+        engine: 'h3', negative: '', width: hw, height: hhh,
+        steps: (S.h3Mode === 'r2v') ? 4 : (S.h3Steps || 4), cfg: 1.0, seed: seed, n: 1,
+        h3Mode: S.h3Mode, duration: S.h3Dur || 4,
+        refs: S.h3Mode === 't2v' ? [] : S.refs.slice(0, 1), loras: []
+      };
+    }
     return {
+      engine: 'moss',
       negative: String(els.neg.value == null ? '' : els.neg.value).trim(),
       width: dim.w,
       height: dim.h,
       steps: steps,
       cfg: cfg,
       seed: seed,
-      n: clampNum(S.n, 1, 4)
+      n: clampNum(S.n, 1, 4),
+      loras: selectedLoras()
     };
   }
 
@@ -499,6 +828,8 @@
 
   function fillFormFrom(item, all) {
     if (!item) return;
+    if (item.engine && ENGINE_META[item.engine]) S.engine = item.engine;
+    if (item.h3Mode === 'i2v' || item.h3Mode === 't2v' || item.h3Mode === 'r2v') S.h3Mode = item.h3Mode;
     if (els.prompt) { els.prompt.value = item.prompt || ''; autoGrowPrompt(); }
     if (els.neg) { els.neg.value = item.negative || ''; autoGrowNeg(); }
     if (all) {
@@ -510,10 +841,13 @@
       S.n = 1;
       updateCountUI();
       syncRatioFromDims(item.width, item.height, true);
+      applyItemLoras(item);
     } else if (item.width && item.height) {
       syncRatioFromDims(item.width, item.height, false);
     }
+    if (S.engine === 'h3' && item.width && item.height) S.h3Dim = item.width + 'x' + item.height;
     S.formErr = '';
+    syncEngineUI();
     renderHint();
   }
 
@@ -545,6 +879,73 @@
     els.steps.addEventListener('blur', normalizeNumeric);
     els.cfg.addEventListener('blur', normalizeNumeric);
     els.seed.addEventListener('input', clearFormErr);
+    var engRoot = byId('imEngines');
+    if (engRoot) engRoot.addEventListener('click', function (e) {
+      var b = closestAttr(e.target, 'data-engine', engRoot);
+      if (b) setEngine(b.getAttribute('data-engine'));
+    });
+    var rp = byId('imRefPick'), ri = byId('imRefInput');
+    if (rp && ri) {
+      rp.addEventListener('click', function () { if (!S.refBusy && !S.busy) ri.click(); });
+      ri.addEventListener('change', function () {
+        if (!S.busy && ri.files && ri.files.length) addRefFiles(ri.files);
+        ri.value = '';
+      });
+    }
+    var rs = byId('imRefStrip');
+    if (rs) rs.addEventListener('click', function (e) {
+      var b = closestAttr(e.target, 'data-refdel', rs);
+      if (!b || S.busy) return;
+      var i = parseInt(b.getAttribute('data-refdel'), 10);
+      if (i >= 0 && i < S.refs.length) { S.refs.splice(i, 1); renderRefStrip(); }
+    });
+    function bindChips(id, attr, fn) {
+      var r = byId(id);
+      if (!r) return;
+      r.addEventListener('click', function (e) {
+        if (S.busy) return;
+        var b = closestAttr(e.target, attr, r);
+        if (!b) return;
+        fn(b.getAttribute(attr));
+        updateH3UI();
+        clearFormErr();
+      });
+    }
+    bindChips('imH3Mode', 'data-h3mode', function (v) { S.h3Mode = v; });
+    bindChips('imH3Ratio', 'data-h3ratio', function (v) { S.h3Dim = v; });
+    bindChips('imH3Dur', 'data-h3dur', function (v) { S.h3Dur = parseInt(v, 10) || 4; });
+    bindChips('imH3Speed', 'data-h3steps', function (v) { S.h3Steps = parseInt(v, 10) || 4; });
+    var ll = byId('imLoraList');
+    if (ll) {
+      ll.addEventListener('change', function (e) {
+        var t = e.target;
+        if (!t || !t.getAttribute || t.getAttribute('data-lora-check') == null) return;
+        var name = t.getAttribute('data-lora-check');
+        var sel = loraSel(S.engine);
+        if (t.checked) {
+          if (Object.keys(sel).length >= 3 && !Object.prototype.hasOwnProperty.call(sel, name)) {
+            t.checked = false; toast('最多叠加 3 个 LoRA', 'info'); return;
+          }
+          var row = t.parentNode;
+          var rg = row ? row.querySelector('[data-lora-range]') : null;
+          sel[name] = rg ? Math.round(clampNum(parseFloat(rg.value) || 0.6, 0, 1.5) * 100) / 100 : 0.6;
+        } else {
+          delete sel[name];
+        }
+        renderLoraList();
+      });
+      ll.addEventListener('input', function (e) {
+        var t = e.target;
+        if (!t || !t.getAttribute || t.getAttribute('data-lora-range') == null) return;
+        var name = t.getAttribute('data-lora-range');
+        var row = t.parentNode;
+        var cb = row ? row.querySelector('[data-lora-check]') : null;
+        if (!cb || !cb.checked) return;
+        var v = Math.round(clampNum(parseFloat(t.value) || 0, 0, 1.5) * 100) / 100;
+        loraSel(S.engine)[name] = v;
+        var val = row.querySelector('[data-lora-val]'); if (val) val.textContent = v.toFixed(2);
+      });
+    }
     els.go.addEventListener('click', startGenerate);
     els.stage.addEventListener('click', onStageClick);
     els.batchList.addEventListener('click', function (e) {
@@ -577,7 +978,7 @@
       var fb = img.getAttribute('data-fallback');
       if (fb && img.getAttribute('data-fb') !== '1') {
         img.setAttribute('data-fb', '1');
-        img.src = fb;
+        applyCachedSrc(img, fb);
       } else {
         var b = byId('imDBigBtn');
         if (b && b.classList) b.classList.add('is-broken');
@@ -667,33 +1068,136 @@
       + '</div>';
   }
 
+  /* ---------------- 本地图片缓存（task-10 / vc96）：cache-first 注入 + 列表离线缓存 ---------------- */
+  var GAL_CACHE_KEY = 'wb_img_list_cache_v1';
+  var GAL_ALL_CACHE_KEY = 'wb_img_list_cache_v1_all';
+  function hydrateEls(root) {
+    try { if (root && C && C.hydrateImgs) C.hydrateImgs(root); } catch (e) { /* 缓存增强失败不影响显示 */ }
+  }
+  function applyCachedSrc(img, url) {
+    if (!img || !url) return;
+    try {
+      if (C && C.hydrateImgUrl) { C.hydrateImgUrl(url, function (src) { img.setAttribute('src', src); }); return; }
+    } catch (e) { /* 忽略 */ }
+    img.setAttribute('src', url);
+  }
+  function saveListCache(key, items) {
+    try { global.localStorage.setItem(key, JSON.stringify({ at: Date.now(), items: (items || []).slice(0, 120) })); } catch (e) { /* 配额满忽略 */ }
+  }
+  function loadListCache(key) {
+    try {
+      var o = JSON.parse(global.localStorage.getItem(key) || 'null');
+      if (o && Array.isArray(o.items) && o.items.length) return o.items;
+    } catch (e) { /* 忽略 */ }
+    return null;
+  }
+  function galleryNote(txt) {
+    if (!els || !els.gallery) return;
+    var n = byId('imOfflineNote');
+    if (!n) {
+      n = doc.createElement('div');
+      n.id = 'imOfflineNote';
+      n.style.cssText = 'font-size:11px;line-height:1.5;color:#f0b95a;margin:4px 2px 0;';
+      if (els.strip && els.strip.parentNode) els.strip.parentNode.insertBefore(n, els.strip);
+    }
+    n.textContent = txt || '';
+    n.hidden = !txt;
+  }
+  function panelNote(txt) {
+    if (!els || !els.gScroll || !els.grid) return;
+    var n = byId('imPanelOfflineNote');
+    if (!n) {
+      n = doc.createElement('div');
+      n.id = 'imPanelOfflineNote';
+      n.style.cssText = 'font-size:11px;line-height:1.5;color:#f0b95a;margin:6px 2px 0;';
+      els.gScroll.insertBefore(n, els.grid);
+    }
+    n.textContent = txt || '';
+    n.hidden = !txt;
+  }
+  function useGalleryFallback() {
+    var items = loadListCache(GAL_CACHE_KEY);
+    if (items) {
+      S.gallery = items.slice(0, GALLERY_LIMIT);
+      S.galleryAt = 0;
+      renderGallery();
+      galleryNote('离线缓存 · 显示上次的作品列表（' + S.gallery.length + ' 条）');
+      return true;
+    }
+    if (S.gallery && S.gallery.length) {
+      S.galleryAt = 0;
+      renderGallery();
+      galleryNote('离线 · 显示已加载的作品列表');
+      return true;
+    }
+    return false;
+  }
+  function useAllGalleryFallback() {
+    var items = loadListCache(GAL_ALL_CACHE_KEY);
+    if (items) {
+      S.galleryAll = items.slice(0, GALLERY_ALL_LIMIT);
+      S.galleryAllAt = 0;
+      updatePanelCounts();
+      if (S.panelOpen && S.galleryTab === 'all') renderGrid();
+      panelNote('离线缓存 · 显示上次的全部作品（' + S.galleryAll.length + ' 条）');
+      return true;
+    }
+    if (S.galleryAll && S.galleryAll.length) {
+      S.galleryAllAt = 0;
+      if (S.panelOpen && S.galleryTab === 'all') renderGrid();
+      panelNote('离线 · 显示已加载的全部作品');
+      return true;
+    }
+    return false;
+  }
+
   function doneHtml() {
     var c = S.current || {};
     var id = String(c.id || '');
-    var src = '/api/pc/job/image?id=' + encodeURIComponent(id) + '&fmt=webp';
-    var fallback = '/api/pc/job/image?id=' + encodeURIComponent(id);
-    var on = isFav(id);
+    var isVideo = isVideoItem(c);
     var params = [];
     if (c.width && c.height) params.push(c.width + '×' + c.height);
-    if (c.steps != null && c.steps !== '') params.push(c.steps + ' 步');
-    if (c.cfg != null && c.cfg !== '') params.push('CFG ' + c.cfg);
+    if (isVideo) {
+      if (c.duration) params.push('约 ' + c.duration + ' 秒');
+      if (c.engine === 'h3') params.push('H3 · 带声音');
+    } else {
+      if (c.steps != null && c.steps !== '') params.push(c.steps + ' 步');
+      if (c.engine === 'qwen21') params.push('4步 Lightning'); else if (c.cfg != null && c.cfg !== '') params.push('CFG ' + c.cfg);
+    }
     if (c.seed != null && c.seed !== '') params.push('种子 ' + c.seed);
     var h = '<div class="im-result">';
-    h += '<button type="button" class="im-bigbtn" id="imBigBtn" aria-label="查看原图">'
-      + '<img class="im-big" id="imBig" src="' + esc(src) + '" alt="生成结果" data-fallback="' + esc(fallback) + '">'
-      + '<span class="im-bigbtn__tip">' + icon('image') + '<span>点开看原图</span></span>'
-      + '</button>';
+    if (isVideo) {
+      var vsrc = '/api/pc/job/image?id=' + encodeURIComponent(id) + '&fmt=mp4';
+      var poster = '/api/pc/job/image?id=' + encodeURIComponent(id) + '&w=640';
+      h += '<div class="im-video-wrap"><video class="im-video" id="imVideo" controls playsinline preload="metadata" data-wbposter="' + esc(poster) + '" src="' + esc(vsrc) + '"></video></div>';
+    } else {
+      var src = '/api/pc/job/image?id=' + encodeURIComponent(id) + '&fmt=webp';
+      var fallback = '/api/pc/job/image?id=' + encodeURIComponent(id);
+      h += '<button type="button" class="im-bigbtn" id="imBigBtn" aria-label="查看原图">'
+        + '<img class="im-big" id="imBig" data-wbsrc="' + esc(src) + '" alt="生成结果" data-fallback="' + esc(fallback) + '">'
+        + '<span class="im-bigbtn__tip">' + icon('image') + '<span>点开看原图</span></span>'
+        + '</button>';
+    }
     h += '<div class="im-result__bar"><div class="im-result__meta">';
     if (c.prompt) h += '<p class="im-result__prompt">' + esc(c.prompt) + '</p>';
     if (c.negative) h += '<p class="im-result__neg"><span class="im-result__k">负面</span>' + esc(c.negative) + '</p>';
     if (params.length) h += '<p class="im-result__params">' + esc(params.join(' · ')) + '</p>';
     h += '</div></div>';
-    h += '<div class="im-result__acts">'
-      + '<button type="button" class="im-btn im-btn--primary" id="imSave">' + icon('download') + '<span id="imSaveLabel">保存到手机</span></button>'
-      + '<button type="button" class="im-btn im-fav' + (on ? ' is-on' : '') + '" id="imFav" aria-pressed="' + (on ? 'true' : 'false') + '">' + starIcon() + '<span id="imFavLabel">' + (on ? '已收藏' : '收藏') + '</span></button>'
-      + '<button type="button" class="im-btn" id="imRepro">' + icon('refresh') + '<span>复现</span></button>'
-      + '<button type="button" class="im-btn" id="imAgain">' + icon('sparkles') + '<span>再生成一张</span></button>'
-      + '</div>';
+    if (isVideo) {
+      h += '<div class="im-result__acts">'
+        + '<button type="button" class="im-btn" id="imRepro">' + icon('refresh') + '<span>用同样参数再来一条</span></button>'
+        + '<button type="button" class="im-btn im-btn--primary" id="imAgain">' + icon('sparkles') + '<span>再生成一条</span></button>'
+        + '</div>';
+      h += '<p class="im-result__note">视频为 MP4（H.264 + 音频）。点播放器即可播放；如需保存，长按视频或使用系统录屏/下载。</p>';
+    } else {
+      var on = isFav(id);
+      h += '<div class="im-result__acts">'
+        + '<button type="button" class="im-btn im-btn--primary" id="imSave">' + icon('download') + '<span id="imSaveLabel">保存到手机</span></button>'
+        + '<button type="button" class="im-btn im-fav' + (on ? ' is-on' : '') + '" id="imFav" aria-pressed="' + (on ? 'true' : 'false') + '">' + starIcon() + '<span id="imFavLabel">' + (on ? '已收藏' : '收藏') + '</span></button>'
+        + '<button type="button" class="im-btn" id="imRepro">' + icon('refresh') + '<span>复现</span></button>'
+        + '<button type="button" class="im-btn" id="imAgain">' + icon('sparkles') + '<span>再生成一张</span></button>'
+        + '</div>';
+    }
     if (S.batchNote) h += '<p class="im-result__note">' + esc(S.batchNote) + '</p>';
     h += '</div>';
     return h;
@@ -710,6 +1214,7 @@
     } else if (kind === 'done') {
       els.stage.innerHTML = doneHtml();
       bindBig();
+      hydrateEls(els.stage);            /* task-10：cache-first（IDB 命中→objectURL，离线可看） */
     } else {
       els.stage.innerHTML = emptyHtml();
     }
@@ -725,7 +1230,7 @@
       var fb = img.getAttribute('data-fallback');
       if (fb && img.getAttribute('data-fb') !== '1') {
         img.setAttribute('data-fb', '1');
-        img.src = fb;
+        applyCachedSrc(img, fb);
       } else {
         var btn = byId('imBigBtn');
         if (btn && btn.classList) btn.classList.add('is-broken');
@@ -841,8 +1346,10 @@
     els.go.setAttribute('aria-busy', busy ? 'true' : 'false');
     if (busy) els.go.classList.add('is-busy'); else els.go.classList.remove('is-busy');
     els.go.title = !connected ? '先与电脑握手' : (busy ? '正在生成，请稍候' : '');
-    if (els.goLabel) els.goLabel.textContent = busy ? '生成中…' : '生成';
+    if (els.goLabel) els.goLabel.textContent = busy ? '生成中…' : engMeta(S.engine).go;
     if (els.assist) els.assist.disabled = !!(busy || S.assisting);
+    var pick = byId('imRefPick');
+    if (pick) pick.disabled = !!(busy || S.refBusy || S.refs.length >= refLimit());
   }
   function updateGo() { renderGo(); }
 
@@ -973,7 +1480,15 @@
       steps: j.steps != null ? j.steps : p.steps,
       cfg: j.cfg != null ? j.cfg : p.cfg,
       seed: j.seed != null ? j.seed : (slot.seed != null ? slot.seed : p.seed),
-      model: j.model || p.model || ''
+      model: j.model || p.model || '',
+      engine: j.engine || p.engine || 'moss',
+      kind: j.kind || ((j.engine || p.engine) === 'h3' ? 'video' : 'image'),
+      video_url: j.video_url || '',
+      has_video: !!j.has_video,
+      duration: j.duration != null ? j.duration : (p.duration || null),
+      h3Mode: (j.h3_mode === 'i2v' || j.h3_mode === 't2v' || j.h3_mode === 'r2v') ? j.h3_mode : (p.h3Mode || ''),
+      ref_count: j.ref_count || p.ref_count || 0,
+      loras: j.loras || p.loras || []
     };
   }
 
@@ -1026,7 +1541,8 @@
       if (thumb) {
         if (state === 'done') {
           if (!thumb.querySelector('img')) {
-            thumb.innerHTML = '<img src="' + esc('/api/pc/job/image?id=' + encodeURIComponent(slot.id) + '&fmt=webp&w=160') + '" alt="" loading="lazy" decoding="async">';
+            thumb.innerHTML = '<img data-wbsrc="' + esc('/api/pc/job/image?id=' + encodeURIComponent(slot.id) + '&fmt=webp&w=160') + '" alt="" loading="lazy" decoding="async">';
+            hydrateEls(thumb);
           }
         } else if (state === 'error') {
           thumb.innerHTML = '<span class="im-batch__ph">' + icon('alert') + '</span>';
@@ -1123,7 +1639,12 @@
       steps: p.steps,
       cfg: p.cfg,
       n: p.n,
-      seed: p.seed
+      seed: p.seed,
+      engine: p.engine || 'moss',
+      refs: p.refs || [],
+      loras: p.loras || [],
+      h3Mode: p.h3Mode || '',
+      duration: p.duration || 0
     };
     S.busy = true;
     S.phase = 'connect';
@@ -1172,7 +1693,12 @@
         height: S.gen.height,
         steps: S.gen.steps,
         cfg: S.gen.cfg,
-        seed: S.gen.seed
+        seed: S.gen.seed,
+        engine: S.gen.engine,
+        refs: S.gen.refs,
+        loras: S.gen.loras,
+        h3Mode: S.gen.h3Mode,
+        duration: S.gen.duration
       };
       for (var i = 0; i < jobs.length; i++) {
         S.batch.push({
@@ -1212,7 +1738,7 @@
       }
       function schedule() {
         if (finished || chatTimer || token !== S.token) return;
-        if (!S.visible) return;
+        if (!S.visible || S.pageHidden) return;
         chatTimer = setTimeout(function () {
           chatTimer = null;
           if (chatTick === tick) tick();
@@ -1221,7 +1747,7 @@
       function tick() {
         chatTimer = null;
         if (finished || token !== S.token) return;
-        if (!S.visible) return;
+        if (!S.visible || S.pageHidden) return;
         if (!(C.state && C.state.busy)) { stop(); resolve(); return; }
         if (Date.now() > endAt) {
           stop();
@@ -1301,7 +1827,7 @@
       }
       function schedule() {
         if (finished || modeTimer || token !== S.token) return;
-        if (!S.visible) return;
+        if (!S.visible || S.pageHidden) return;
         modeTimer = setTimeout(function () {
           modeTimer = null;
           if (modeTick === tick) tick();
@@ -1317,7 +1843,7 @@
       function tick() {
         modeTimer = null;
         if (finished || token !== S.token) return;
-        if (!S.visible) return; /* 隐藏时暂停；onShow 再继续 */
+        if (!S.visible || S.pageHidden) return; /* 隐藏/退后台时暂停；onShow/回前台再继续 */
         modeFetching = true;
         C.get('/api/pc/mode', { timeout: 15000 }).then(function (m) {
           modeFetching = false;
@@ -1385,20 +1911,39 @@
       height: g.height,
       steps: g.steps,
       cfg: g.cfg,
-      n: g.n
+      n: g.n,
+      engine: g.engine || 'moss'
     };
+    if (g.refs && g.refs.length) body.refs = g.refs;
+    /* MOSS 默认（仅 Malfoid 0.6）不传 loras：让后端走旧默认规则（含 M4lfoid 触发词）。
+       用户取消/调强度/加其它 LoRA 时才显式传列表。 */
+    if (g.loras && !(body.engine === 'moss' && isDefaultMossLoras(g.loras))) body.loras = g.loras;
+    if (g.h3Mode) { body.h3_mode = g.h3Mode; body.duration = g.duration || 4; }
     if (g.negative) body.negative = g.negative;
     if (g.seed != null) body.seed = g.seed;
-    return C.post('/api/pc/image', body, { timeout: 900000 }).then(function (r) {
+    /* UI-08：提交可取消 —— AbortController 存 S.submitCtl；被取消（_byStop）静默结束，不弹错 */
+    var submitCtl = null;
+    try { if (typeof AbortController !== 'undefined') submitCtl = new AbortController(); } catch (eC) { submitCtl = null; }
+    S.submitCtl = submitCtl || null;
+    return C.post('/api/pc/image', body, { timeout: 900000, signal: submitCtl ? submitCtl.signal : undefined }).then(function (r) {
+      if (S.submitCtl === submitCtl) S.submitCtl = null;
       if (token !== S.token) throw ABORT;
       if (r && r.ok === false) throw new Error(errTextFrom(r, 'PC 拒绝了这次生成'));
       var jobs = extractJobs(r);
       if (!jobs.length) throw new Error('提交后没有拿到任务编号，请稍后再试');
       return jobs;
     }, function (e) {
+      if (S.submitCtl === submitCtl) S.submitCtl = null;
+      if (submitCtl && submitCtl._byStop) throw ABORT;
       if (token !== S.token) throw ABORT;
       throw new Error(errTextFrom(e, '提交生成任务失败，请稍后再试'));
     });
+  }
+  function abortSubmit() {
+    var c = S.submitCtl;
+    if (!c) return;
+    S.submitCtl = null;
+    try { c._byStop = true; c.abort(); } catch (e) { /* 忽略 */ }
   }
 
   function pollBatch(token) {
@@ -1421,14 +1966,14 @@
       }
       function schedule() {
         if (finished || jobTimer || token !== S.token) return;
-        if (!S.visible) return;
+        if (!S.visible || S.pageHidden) return;
         jobTimer = setTimeout(function () {
           jobTimer = null;
           if (jobTick === tick) tick();
         }, JOB_POLL_MS);
       }
       function timeoutErr() {
-        return new Error('生成超时了（超过 10 分钟），请稍后再试');
+        return new Error('生成超时了（超过 30 分钟），请稍后再试');
       }
       function applyJob(slot, r) {
         if (r && r.ok === false) {
@@ -1478,7 +2023,7 @@
       function tick() {
         jobTimer = null;
         if (finished || token !== S.token) return;
-        if (!S.visible) return;
+        if (!S.visible || S.pageHidden) return;
         var pend = pendingSlots();
         if (!pend.length) { stop(); resolve(); return; }
         jobFetching = true;
@@ -1527,6 +2072,7 @@
   }
 
   function finishSuccess(token) {
+    abortSubmit();
     keepalive(false);
     S.busy = false;
     S.phase = '';
@@ -1563,6 +2109,7 @@
   }
 
   function failGenerate(token, e, keepBatch) {
+    abortSubmit();
     var msg = errTextFrom(e, '生成失败，请稍后再试');
     S.token++;
     clearWaitTimers();
@@ -1591,7 +2138,7 @@
   }
 
   function resumeWaiting() {
-    if (!S.visible || !S.busy) return;
+    if (!S.visible || !S.busy || S.pageHidden) return;
     if (S.phase === 'chatwait' && chatTick && !chatTimer) chatTick();
     if (S.phase === 'mode' && modeTick && !modeFetching && !modeTimer) modeTick();
     if (S.phase === 'poll' && jobTick && !jobFetching && !jobTimer) jobTick();
@@ -1636,7 +2183,7 @@
       if (force) S.galleryForce = true;
       return;
     }
-    if (!isConnected()) return;
+    if (!isConnected()) { useGalleryFallback(); return; }     /* task-10：离线 → localStorage 列表缓存 */
     if (!force && S.galleryAt && Date.now() - S.galleryAt < GALLERY_STALE_MS) return;
     if (!S.visible && !force) return;
     S.galleryLoading = true;
@@ -1645,10 +2192,13 @@
       S.galleryLoading = false;
       S.gallery = items.slice(0, GALLERY_LIMIT);
       S.galleryAt = Date.now();
+      saveListCache(GAL_CACHE_KEY, S.gallery);
+      galleryNote('');
       renderGallery();
       if (S.galleryForce) { S.galleryForce = false; refreshGallery(true); }
     }, function () {
       S.galleryLoading = false;
+      useGalleryFallback();                 /* 列表拉取失败 → 回退本地缓存并标「离线缓存」 */
       if (S.galleryForce) { S.galleryForce = false; refreshGallery(true); }
     });
   }
@@ -1659,7 +2209,7 @@
       if (force) S.galleryAllForce = true;
       return;
     }
-    if (!isConnected()) return;
+    if (!isConnected()) { useAllGalleryFallback(); return; }   /* task-10：离线 → 全部作品列表缓存 */
     if (!force && S.galleryAllAt && Date.now() - S.galleryAllAt < GALLERY_STALE_MS) return;
     S.galleryAllLoading = true;
     S.galleryAllForce = false;
@@ -1667,11 +2217,14 @@
       S.galleryAllLoading = false;
       S.galleryAll = items.slice(0, GALLERY_ALL_LIMIT);
       S.galleryAllAt = Date.now();
+      saveListCache(GAL_ALL_CACHE_KEY, S.galleryAll);
+      panelNote('');
       updatePanelCounts();
       if (S.panelOpen && S.galleryTab === 'all') renderGrid();
       if (S.galleryAllForce) { S.galleryAllForce = false; refreshAllGallery(true); }
     }, function () {
       S.galleryAllLoading = false;
+      useAllGalleryFallback();
       if (S.galleryAllForce) { S.galleryAllForce = false; refreshAllGallery(true); }
     });
   }
@@ -1716,11 +2269,14 @@
       var it = list[i];
       var on = !!(S.current && S.current.id === it.id);
       var thumb = '/api/pc/job/image?id=' + encodeURIComponent(it.id) + '&fmt=webp&w=320';
-      h += '<button type="button" class="im-thumb' + (on ? ' is-on' : '') + '" data-id="' + esc(it.id) + '" aria-label="查看这张作品" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + esc(it.prompt || '查看这张作品') + '">'
-        + '<img src="' + esc(thumb) + '" alt="" loading="lazy" decoding="async">'
+      var isVid = isVideoItem(it);
+      h += '<button type="button" class="im-thumb' + (on ? ' is-on' : '') + (isVid ? ' is-video' : '') + '" data-id="' + esc(it.id) + '" aria-label="查看这张作品" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + esc(it.prompt || '查看这张作品') + '">'
+        + '<img data-wbsrc="' + esc(thumb) + '" alt="" loading="lazy" decoding="async">'
+        + (isVid ? '<span class="im-play" aria-hidden="true">▶</span>' : '')
         + '</button>';
     }
     els.strip.innerHTML = h;
+    hydrateEls(els.strip);
   }
 
   /* 点最近作品缩略图：切大图 + 回填提示词 / 负面（与旧行为一致） */
@@ -1728,6 +2284,7 @@
     if (S.busy) { toast('正在生成，等这张完成再看'); return; }
     var work = findItem(String(id || ''));
     if (!work) return;
+    var sameWork = !!(S.current && S.current.id === work.id);
     S.current = {
       id: work.id,
       prompt: work.prompt || '',
@@ -1737,12 +2294,22 @@
       steps: work.steps != null ? work.steps : null,
       cfg: work.cfg != null ? work.cfg : null,
       seed: work.seed != null ? work.seed : null,
-      model: work.model || ''
+      model: work.model || '',
+      engine: work.engine || 'moss',
+      kind: work.kind || 'image',
+      video_url: work.video_url || '',
+      has_video: !!work.has_video,
+      h3Mode: work.h3Mode || '',
+      duration: work.duration != null ? work.duration : null,
+      ref_count: work.ref_count || 0,
+      loras: work.loras || []
     };
     S.error = '';
     S.batch = [];
     S.batchNote = '';
     if (els.batchList) els.batchList.innerHTML = '';
+    /* 打开别的历史作品：旧参照图不属于它（历史接口不存 refs 数据），清掉避免误带进下一次生成 */
+    if (!sameWork && (work.engine === 'qwen21' || work.engine === 'h3' || work.kind === 'video')) S.refs = [];
     updateBatchUI();
     fillFormFrom(work, false);
     renderStage();
@@ -1807,14 +2374,17 @@
       var it = list[i];
       var on = isFav(it.id);
       var thumb = '/api/pc/job/image?id=' + encodeURIComponent(it.id) + '&fmt=webp&w=320';
+      var isVid = isVideoItem(it);
       h += '<div class="im-cell' + (on ? ' is-fav' : '') + '" data-cell-id="' + esc(it.id) + '">'
         + '<button type="button" class="im-cell__open" data-open-id="' + esc(it.id) + '" aria-label="查看作品详情" title="' + esc(snippet(it.prompt, 40) || '查看作品详情') + '">'
-        + '<img src="' + esc(thumb) + '" alt="" loading="lazy" decoding="async">'
+        + '<img data-wbsrc="' + esc(thumb) + '" alt="" loading="lazy" decoding="async">'
+        + (isVid ? '<span class="im-play" aria-hidden="true">▶</span>' : '')
         + '</button>'
-        + '<button type="button" class="im-cell__star' + (on ? ' is-on' : '') + '" data-fav-id="' + esc(it.id) + '" aria-label="' + (on ? '取消收藏' : '收藏') + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + starIcon() + '</button>'
+        + (isVid ? '' : '<button type="button" class="im-cell__star' + (on ? ' is-on' : '') + '" data-fav-id="' + esc(it.id) + '" aria-label="' + (on ? '取消收藏' : '收藏') + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + starIcon() + '</button>')
         + '</div>';
     }
     els.grid.innerHTML = h;
+    hydrateEls(els.grid);
   }
 
   function onPanelClick(e) {
@@ -1866,26 +2436,34 @@
     if (it.seed != null && it.seed !== '') params.push('种子 ' + it.seed);
     if (it.model) params.push(String(it.model));
     var sharing = !!detailSharing[id];
+    var isVid = isVideoItem(it);
+    var bigBlock = isVid
+      ? '<div class="im-video-wrap"><video class="im-video" controls playsinline preload="metadata" data-wbposter="' + esc('/api/pc/job/image?id=' + encodeURIComponent(id) + '&w=640') + '" src="' + esc('/api/pc/job/image?id=' + encodeURIComponent(id) + '&fmt=mp4') + '"></video></div>'
+      : '<button type="button" class="im-detail__bigbtn" id="imDBigBtn" aria-label="查看原图">'
+        + '<img class="im-detail__big" id="imDBig" data-wbsrc="' + esc('/api/pc/job/image?id=' + encodeURIComponent(id) + '&fmt=webp') + '" alt="作品大图" data-fallback="' + esc('/api/pc/job/image?id=' + encodeURIComponent(id)) + '">'
+        + '<span class="im-bigbtn__tip">' + icon('image') + '<span>点开看原图</span></span>'
+        + '</button>';
+    var actsBlock = isVid
+      ? '<div class="im-detail__acts"><button type="button" class="im-btn" id="imDRepro">' + icon('refresh') + '<span>用同样参数再来一条</span></button></div>'
+      : '<div class="im-detail__acts">'
+        + '<button type="button" class="im-btn im-fav' + (on ? ' is-on' : '') + '" id="imDFav" aria-pressed="' + (on ? 'true' : 'false') + '">' + starIcon() + '<span id="imDFavLabel">' + (on ? '已收藏' : '收藏') + '</span></button>'
+        + '<button type="button" class="im-btn" id="imDRepro">' + icon('refresh') + '<span>复现</span></button>'
+        + '<button type="button" class="im-btn im-btn--share" id="imDShare" data-share-job="' + esc(id) + '"' + (sharing ? ' disabled aria-busy="true"' : '') + '>' + icon('share') + '<span id="imDShareLabel">' + (sharing ? '分享中…' : '分享') + '</span></button>'
+        + '<button type="button" class="im-btn im-btn--primary" id="imDSave">' + icon('download') + '<span id="imDSaveLabel">保存到手机</span></button>'
+        + '</div>';
     var h = '<div class="im-detail__sheet">'
       + '<header class="im-detail__head"><h2 class="im-detail__title">作品详情</h2><button type="button" class="im-iconbtn" id="imDClose" aria-label="关闭详情">' + icon('close') + '</button></header>'
       + '<div class="im-detail__scroll" id="imDScroll">'
-      + '<button type="button" class="im-detail__bigbtn" id="imDBigBtn" aria-label="查看原图">'
-      + '<img class="im-detail__big" id="imDBig" src="' + esc('/api/pc/job/image?id=' + encodeURIComponent(id) + '&fmt=webp') + '" alt="作品大图" data-fallback="' + esc('/api/pc/job/image?id=' + encodeURIComponent(id)) + '">'
-      + '<span class="im-bigbtn__tip">' + icon('image') + '<span>点开看原图</span></span>'
-      + '</button>'
+      + bigBlock
       + '<div class="im-detail__meta">'
       + '<p class="im-detail__prompt">' + (it.prompt ? esc(it.prompt) : '（无提示词）') + '</p>'
       + (it.negative ? '<p class="im-detail__neg"><span class="im-detail__k">负面</span>' + esc(it.negative) + '</p>' : '')
       + (params.length ? '<p class="im-detail__params">' + esc(params.join(' · ')) + '</p>' : '')
       + '</div>'
-      + '<div class="im-detail__acts">'
-      + '<button type="button" class="im-btn im-fav' + (on ? ' is-on' : '') + '" id="imDFav" aria-pressed="' + (on ? 'true' : 'false') + '">' + starIcon() + '<span id="imDFavLabel">' + (on ? '已收藏' : '收藏') + '</span></button>'
-      + '<button type="button" class="im-btn" id="imDRepro">' + icon('refresh') + '<span>复现</span></button>'
-      + '<button type="button" class="im-btn im-btn--share" id="imDShare" data-share-job="' + esc(id) + '"' + (sharing ? ' disabled aria-busy="true"' : '') + '>' + icon('share') + '<span id="imDShareLabel">' + (sharing ? '分享中…' : '分享') + '</span></button>'
-      + '<button type="button" class="im-btn im-btn--primary" id="imDSave">' + icon('download') + '<span id="imDSaveLabel">保存到手机</span></button>'
-      + '</div>'
+      + actsBlock
       + '</div></div>';
     els.detail.innerHTML = h;
+    hydrateEls(els.detail);
     updateSaveBtn();
   }
 
@@ -1940,9 +2518,20 @@
   }
 
   /* ---------------- 复现 ---------------- */
+  /* 视频复现需要参照图时：历史记录不保存 dataURL，当前表单里没有就提示重新上传。
+     返回空串 = 可复现；否则返回要 toast 的文案。 */
+  function reproBlockedByRefs(item, clearRefs) {
+    if (!isVideoItem(item)) return '';
+    var mode = (item.h3Mode === 'i2v' || item.h3Mode === 't2v' || item.h3Mode === 'r2v') ? item.h3Mode : S.h3Mode;
+    if (mode === 't2v') return '';
+    if (!clearRefs && S.refs.length > 0) return '';
+    return mode === 'r2v' ? '视频复现请重新上传 1 张参照图后再生成' : '视频复现请重新上传 1 张首帧图后再生成';
+  }
   function reproItem(item) {
     if (!item || !item.id) return;
     if (S.busy) { toast('这一批还在生成，等它完成再复现'); return; }
+    var msg = reproBlockedByRefs(item, false);
+    if (msg) { toast(msg, 'info'); return; }
     fillFormFrom(item, true);
     startGenerate();
   }
@@ -1953,6 +2542,11 @@
     if (!S.detail) return;
     if (S.busy) { toast('这一批还在生成，等它完成再复现'); return; }
     var d = S.detail;
+    var same = !!(S.current && S.current.id === d.id);
+    var msg = reproBlockedByRefs(d, !same);
+    if (msg) { toast(msg, 'info'); return; }
+    /* 历史作品详情没有参照图原图；只有「当前结果就是它」时才沿用表单里还留着的 refs */
+    if (!same) S.refs = [];
     fillFormFrom(d, true);
     closeDetail();
     closeGalleryPanel();
@@ -2030,15 +2624,14 @@
   /* ---------------- 原图查看 ---------------- */
   function openLightbox(id) {
     if (!id || !els || !els.lightbox) return;
+    /* task-10：原图也走本地缓存 —— 先全尺寸 webp（与详情大图同 URL，命中缓存/离线可看），失败再回落原图 */
     var tries = 0;
     var base = '/api/pc/job/image?id=' + encodeURIComponent(String(id));
+    els.lightImg.removeAttribute('src');
     els.lightImg.onerror = function () {
-      if (tries === 0) {
-        tries = 1;
-        els.lightImg.src = base + '&fmt=webp';
-      }
+      if (tries === 0) { tries = 1; applyCachedSrc(els.lightImg, base); }
     };
-    els.lightImg.src = base;
+    applyCachedSrc(els.lightImg, base + '&fmt=webp');
     els.lightbox.hidden = false;
     S.lightboxOpen = true;
   }
@@ -2058,10 +2651,13 @@
     id = String(id);
     S.saving = true;
     updateSaveBtn();
-    fetch('/api/pc/job/image?id=' + encodeURIComponent(id), { cache: 'no-store' }).then(function (r) {
-      if (!r.ok) throw new Error('取图失败（HTTP ' + r.status + '），请稍后再试');
-      return r.blob();
-    }).then(function (blob) {
+    /* UI-03（vc96）：取图 + 保存都受 120s 超时/AbortController 控制；挂起不再让按钮永久卡在“保存中…” */
+    var ctl = null;
+    try { if (typeof AbortController !== 'undefined') ctl = new AbortController(); } catch (eC) { ctl = null; }
+    var timedOut = false;
+    var tmr = ctl ? setTimeout(function () { timedOut = true; try { ctl.abort(); } catch (eT) { /* 忽略 */ } }, 120000) : null;
+    function done() { if (tmr) { clearTimeout(tmr); tmr = null; } }
+    function readBlobToDataUrl(blob) {
       if (!blob || !blob.size) throw new Error('取到的图片是空的，请稍后再试');
       return new Promise(function (resolve, reject) {
         var fr = new FileReader();
@@ -2069,18 +2665,40 @@
         fr.onerror = function () { reject(new Error('读取图片数据失败')); };
         fr.readAsDataURL(blob);
       });
+    }
+    var webpUrl = '/api/pc/job/image?id=' + encodeURIComponent(id) + '&fmt=webp';
+    var origUrl = '/api/pc/job/image?id=' + encodeURIComponent(id);
+    /* task-10：优先用 IDB 里的全尺寸 webp blob（离线也能存手机）；没缓存再走网络（仍受 120s 超时约束） */
+    var cachedP = (C.imgcache && C.imgcache.get) ? C.imgcache.get(webpUrl).catch(function () { return null; }) : Promise.resolve(null);
+    cachedP.then(function (cached) {
+      if (cached && cached.size) return cached;
+      var init = { cache: 'no-store' };
+      if (ctl) init.signal = ctl.signal;
+      return fetch(origUrl, init).then(function (r) {
+        if (!r.ok) throw new Error('取图失败（HTTP ' + r.status + '），请稍后再试');
+        return r.blob();
+      }).then(function (blob) {
+        if (!blob || !blob.size) throw new Error('取到的图片是空的，请稍后再试');
+        if (C.imgcache && C.imgcache.put) { try { C.imgcache.put(origUrl, blob); } catch (eP) { /* 忽略 */ } }
+        return blob;
+      });
+    }).then(function (blob) {
+      return readBlobToDataUrl(blob);
     }).then(function (dataUrl) {
       if (!dataUrl) throw new Error('读取图片数据失败');
-      return C.post('/api/pc/save-image', { dataUrl: dataUrl }, { timeout: 120000 });
+      return C.post('/api/pc/save-image', { dataUrl: dataUrl }, { timeout: 120000, signal: ctl ? ctl.signal : undefined });
     }).then(function (r) {
+      done();
       if (r && r.ok === false) throw new Error(errTextFrom(r, '保存失败'));
       S.saving = false;
       updateSaveBtn();
       toast('已保存到相册', 'ok');
       announce('已保存到相册');
     }).catch(function (e) {
+      done();
       S.saving = false;
       updateSaveBtn();
+      if (timedOut || (e && (e.name === 'AbortError' || e.code === 'E_TIMEOUT'))) { toast('保存超时，请稍后再试', 'error'); return; }
       var reason = errTextFrom(e, '请稍后再试');
       toast('保存失败：' + reason, 'error');
     });
@@ -2096,9 +2714,9 @@
     updateSaveBtn();
     if (S.busy) resumeWaiting();
     if (was) return;
+    refreshGallery(false);                 /* task-10：离线也会回退本地作品列表缓存 */
     if (isConnected()) {
       queryModeHint();
-      refreshGallery(false);
       refreshFavorites(false);
     }
   }
@@ -2116,11 +2734,32 @@
 
   /* 页面卸载/刷新时释放尚未配对的保活（原生 holding 计数不会随 JS 销毁而自动归零） */
   try {
-    global.addEventListener('pagehide', function () { keepalive(false); });
+    global.addEventListener('pagehide', function () { keepalive(false); abortSubmit(); });
   } catch (e) { /* 忽略 */ }
 
+  /* UI-07（vc96）：App 退后台 → 暂停 job/mode/chat 轮询（保活不动，PC 任务继续）；回前台 → 若还在生成立即续上 */
+  document.addEventListener('visibilitychange', function () {
+    S.pageHidden = !!document.hidden;
+    if (document.hidden) {
+      if (modeTimer) { clearTimeout(modeTimer); modeTimer = null; }
+      if (jobTimer) { clearTimeout(jobTimer); jobTimer = null; }
+      if (chatTimer) { clearTimeout(chatTimer); chatTimer = null; }
+      return;
+    }
+    if (S.visible && S.busy) resumeWaiting();
+  });
+  S.pageHidden = !!(typeof document !== 'undefined' && document.hidden);
+
   /* ---------------- 导出 + 自启动 ---------------- */
-  global.WBPCImage = { init: init, onShow: onShow, onHide: onHide };
+  global.WBPCImage = {
+    init: init, onShow: onShow, onHide: onHide,
+    /* vc96：conn 变 ok / 重连后刷新当前影像页（模式提示 + 图库 + 收藏） */
+    refresh: function () {
+      if (!S.visible || !ensureInit()) return;
+      refreshGallery(true);                /* 离线/失败走本地列表缓存 + IDB 图片 */
+      if (isConnected()) { queryModeHint(); refreshFavorites(true); }
+    }
+  };
 
   if (doc.readyState === 'loading') {
     doc.addEventListener('DOMContentLoaded', function () { init(); });

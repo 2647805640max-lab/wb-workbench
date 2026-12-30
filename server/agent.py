@@ -56,7 +56,7 @@ import model_profile
 import tools as toolset
 
 LLM = "http://127.0.0.1:18102/v1/chat/completions"
-MODEL = "qwen36"            # ★ 别名沿用 qwen36：手机插件 / endpoint.json / wb_api 都写死它
+MODEL = "qwen4"            # ★ 2026-12-29 退役 qwen36 死别名→qwen4（Strata 生产口径；endpoint.json 12-28 已核为 qwen4；MODEL_PRESETS 仅 strata-qwen4）
 MAX_ROUNDS = 4              # 最多几轮工具调用（**下限**；实际按 ctx 自适应，见 agent_limits）
 MAX_HISTORY_MSGS = 12       # 历史最多带多少条（同上，按 ctx 自适应）
 MAX_ARGS_CHARS = 300        # 日志里工具参数最多留多少字

@@ -54,6 +54,17 @@ def main():
         import tasks
         import wb_api
         tasks.DB_PATH = tmp / "tasks.db"; tasks.init()
+        # 2026-12-30：本测试曾把注入的 user 消息写进生产 state/sessions/s3.json（regress-runner R-03）。
+        # 把会话目录与 SSD 镜像都重定向到临时目录，跑完零生产写入。
+        _old_ssd = os.environ.get("WB_HISTORY_SSD_DIR")
+        os.environ["WB_HISTORY_SSD_DIR"] = str(tmp / "history_ssd")
+        _old_wb_root = os.environ.get("WB_ROOT")
+        os.environ["WB_ROOT"] = str(tmp)      # witness_rt.json 也写临时目录，不碰生产
+        _sess_mod = wb_api.sessions_store
+        _orig_sess_dir = _sess_mod.DIR
+        _orig_sess_index = _sess_mod.INDEX
+        _sess_mod.DIR = tmp / "sessions"
+        _sess_mod.INDEX = tmp / "sessions" / "index.json"
 
         # C1 record_event
         t = tasks.create_direct_task(engine="pi", params={}, session_id="s", title="ctx-evt"); tid = t["id"]
@@ -110,6 +121,22 @@ def main():
             chk("C4 关键路径含事件记录 %s" % evn, evn in src)
 
     finally:
+        try:
+            if "_sess_mod" in locals():
+                _sess_mod.DIR = _orig_sess_dir
+                _sess_mod.INDEX = _orig_sess_index
+            if "_old_ssd" in locals():
+                if _old_ssd is None:
+                    os.environ.pop("WB_HISTORY_SSD_DIR", None)
+                else:
+                    os.environ["WB_HISTORY_SSD_DIR"] = _old_ssd
+            if "_old_wb_root" in locals():
+                if _old_wb_root is None:
+                    os.environ.pop("WB_ROOT", None)
+                else:
+                    os.environ["WB_ROOT"] = _old_wb_root
+        except Exception:
+            pass
         if old_db is None:
             os.environ.pop("WB_TASKS_DB", None)
         else:

@@ -46,6 +46,24 @@ class Host:
     async def execute(self, task, emit): return {"text": "x"}
     def make_image_job(self, task): return {"id": "job-" + task["id"]}
     def direct_tasks(self): return []
+    def normalize_image(self, body):
+        # 2026-12-30：/api/tasks kind=image 现在先过宿主 normalize_image（MA-01）。
+        # 本套件只测幂等/入队，给一个等价的最小归一桩。
+        p = dict(body or {})
+        p.setdefault("engine", "moss")
+        p["kind"] = "video" if p.get("engine") == "h3" else "image"
+        p.setdefault("negative", "")
+        p.setdefault("width", 1024)
+        p.setdefault("height", 1024)
+        p.setdefault("steps", 4)
+        p.setdefault("cfg", 1.0)
+        p.setdefault("draft", False)
+        p.setdefault("model", "MOSS")
+        p.setdefault("loras", None)
+        p.setdefault("ref_ids", [])
+        p.setdefault("ref_paths", [])
+        p.setdefault("ref_count", 0)
+        return p
 
 
 class Req:

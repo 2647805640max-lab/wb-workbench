@@ -116,8 +116,8 @@
       <div class="empty" id="emptyState"></div>
     </section>
 
-    <!-- ========== 生图（由 pc-image.js 挂载） ========== -->
-    <section class="view view--image" id="imageView" aria-label="生图" hidden>
+    <!-- ========== 影像（由 pc-image.js 挂载） ========== -->
+    <section class="view view--image" id="imageView" aria-label="影像" hidden>
       <div id="imageRoot"></div>
     </section>
 
@@ -158,12 +158,12 @@
     <!-- ========== 本机生图（嵌入 local-t2i 的本机页面 127.0.0.1:8082） ========== -->
     <section class="view view--localimg" id="localimgView" aria-label="本机生图" hidden>
       <div class="lim-bar">
-        <button type="button" class="lim-btn" id="localimgBack" onclick="window.__wbSetView && window.__wbSetView('image')">← 返回生图</button>
+        <button type="button" class="lim-btn" id="localimgBack" onclick="window.__wbSetView && window.__wbSetView('image')">← 返回影像</button>
         <span class="lim-title">本机生图 · local-t2i（手机本地算力，不占电脑）</span>
         <button type="button" class="lim-btn" id="localimgReload" onclick="window.__wbReloadLocalImg && window.__wbReloadLocalImg()">刷新</button>
       </div>
       <p class="lim-hint">首次使用请先在桌面打开一次「文生图 / at2i」并让它留在后台；生成与浏览可在这里用，存相册 / 分享 / 导入模型请到 at2i 独立 App。下方无法连接时：打开 at2i 后点「刷新」。</p>
-      <iframe id="localimgFrame" class="lim-frame" title="本机生图 local-t2i" src="about:blank" allow="clipboard-write"></iframe>
+      <iframe id="localimgFrame" class="lim-frame" title="本机生图 local-t2i" src="about:blank" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" allow="clipboard-write"></iframe>
     </section>
   </main>
 
@@ -204,7 +204,7 @@
     </button>
     <button class="bvnav__item" type="button" data-view="image">
       <span class="bvnav__ind"><svg class="icon" aria-hidden="true"><use href="#i-image"></use></svg></span>
-      <span class="bvnav__lbl">生图</span>
+      <span class="bvnav__lbl">影像</span>
     </button>
     <button class="bvnav__item" type="button" data-view="tasks">
       <span class="bvnav__ind"><svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg><span class="bvnav__badge" id="navTasksBadge" hidden></span></span>

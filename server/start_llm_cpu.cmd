@@ -1,4 +1,5 @@
 @echo off
+REM [DEPRECATED 2026-12-29] Qwen3.6 weights were deleted; this script cannot start. Production path: start_llm_gpu_strata.cmd (Strata preset qwen4-abl-128k).
 REM ============================================================
 REM CPU-only mode: no VRAM used, can coexist with ComfyUI (but slow).
 REM

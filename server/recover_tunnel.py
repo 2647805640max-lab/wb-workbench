@@ -87,7 +87,7 @@ def healthy(base):
 
 def publish(base):
     r = subprocess.run([sys.executable, str(HERE / "publish_endpoint.py"),
-                        "--base", base, "--model", "qwen36", "--no-push"],
+                        "--base", base, "--model", "qwen4", "--no-push"],
                        capture_output=True, text=True, timeout=120)
     ok = r.returncode == 0
     log("发布到 GitHub：%s" % ("成功" if ok else ((r.stderr or r.stdout).strip()[:200])))

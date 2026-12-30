@@ -156,7 +156,7 @@ function staticChecks() {
   const missing = mustIds.filter((id) => !new RegExp('id="' + id + '"').test(idx));
   ok(missing.length === 0, 'index.html 含全部固定 ID（' + mustIds.length + ' 个）', missing.join(','));
   const navOrder = [...idx.matchAll(/class="bvnav__item[^"]*"[^>]*data-view="([a-z]+)"/g)].map((m) => m[1]);
-  ok(navOrder.join(',') === 'chat,image,tasks,data,computer', '底栏 5 栏顺序 = 对话/生图/任务/资料/电脑', navOrder.join(','));
+  ok(navOrder.join(',') === 'chat,image,tasks,data,computer', '底栏 5 栏顺序 = 对话/影像/任务/资料/电脑', navOrder.join(','));
   ok(/<nav class="bvnav" id="bvNav" aria-label="主导航">/.test(idx) && !/id="bvNav"[^>]*role="tablist"/.test(idx), '底栏用 <nav aria-label>（不套 tablist）');
   ok(/data-view="chat"[^>]*aria-current="page"/.test(idx), '初始对话项 aria-current="page"');
   ok(/id="dataSeg"[^>]*role="tablist"[^>]*aria-label="资料视图"/.test(idx) && (idx.match(/role="tab"\s+id="dataTab/gi) || []).length === 3, '资料子标签 = 完整 Tabs（tablist + 3 个 tab id + aria-controls）');
@@ -168,7 +168,7 @@ function staticChecks() {
   const cssOrder = [...idx.matchAll(/<link rel="stylesheet" href="([a-z-]+\.css)"/g)].map((m) => m[1]);
   ok(['pc-nav.css', 'pc-computer.css', 'pc-share.css'].every((c) => cssOrder.includes(c)), '新 CSS（nav/computer/share）均已接入', cssOrder.join(','));
   const core = fs.readFileSync(path.join(UI, 'pc-core.js'), 'utf8');
-  ok(/C\.VERSION\s*=\s*'0\.0\.12'/.test(core) && /WB_UI_BUILD\s*=\s*'2026-12-29\.\d+'/.test(core), 'pc-core.js VERSION=0.0.12 / WB_UI_BUILD=2026-12-29.x', (/C\.VERSION\s*=\s*'([^']+)'/.exec(core) || [])[1] + ' / ' + (/WB_UI_BUILD\s*=\s*'([^']+)'/.exec(core) || [])[1]);
+  ok(/C\.VERSION\s*=\s*'0\.0\.(1[0-9]|[2-9]\d)'/.test(core) && /WB_UI_BUILD\s*=\s*'2026-12-3[01]\.\d+'/.test(core), 'pc-core.js VERSION=0.0.1x / WB_UI_BUILD=2026-12-3x.x（自 vc94 起参数化）', (/C\.VERSION\s*=\s*'([^']+)'/.exec(core) || [])[1] + ' / ' + (/WB_UI_BUILD\s*=\s*'([^']+)'/.exec(core) || [])[1]);
   ok(/VPS_STATUS_URL:\s*'https:\/\/snap\.wb\.club\/38926ea39ccfe41bb848\/status\.json'/.test(core) && /SNAPSHOT_URL:\s*'https:\/\/snap\.wb\.club\/38926ea39ccfe41bb848\/'/.test(core), 'WBPC.CONFIG 含 VPS_STATUS_URL/SNAPSHOT_URL');
   const newFiles = [['pc-nav.css', 2000], ['pc-computer.js', 3000], ['pc-computer.css', 1000], ['pc-share.js', 5000], ['pc-share.css', 2000]];
   for (const [n, min] of newFiles) {
@@ -183,6 +183,19 @@ function staticChecks() {
   const chat = fs.readFileSync(path.join(UI, 'pc-chat.js'), 'utf8');
   ok(/global\.__wbBack\s*=\s*function/.test(chat) && /aria-current/.test(chat), 'pc-chat.js 实现 __wbBack 与 aria-current');
   ok(/getElementById\('modeSeg'\)|getElementById\("modeSeg"\)|\$e?\('modeSeg'\)/.test(chat) === false || /modeSeg'\);?\s*\/\*.*legacy/.test(chat), 'pc-chat.js 不再依赖旧 #modeSeg（或仅守卫）');
+  /* 2026-12-29 影像（MOSS / Qwen2.1 / H3）静态契约：控件 id、默认值、payload 决策 */
+  const imgJs = fs.readFileSync(path.join(UI, 'pc-image.js'), 'utf8');
+  ok(/TOP_TITLE = \{[^}]*image: '影像'/.test(chat), 'pc-chat.js 顶栏标题 image = 影像');
+  ok(/<span class="bvnav__lbl">影像<\/span>/.test(idx) && /id="imageView" aria-label="影像"/.test(idx) && /返回影像/.test(idx), 'index.html 底栏/视图/本机生图返回 = 影像');
+  const imgIds = ['imEngines', 'imNegField', 'imRefBox', 'imH3Box', 'imLoraBox', 'imRatioBox', 'imCountBox', 'imAdv', 'imRefPick', 'imRefInput', 'imRefStrip', 'imRefNote', 'imH3Mode', 'imH3Ratio', 'imH3Dur', 'imH3Speed', 'imLoraList', 'imLoraBadge', 'imMediaNote'];
+  const imgMiss = imgIds.filter((id) => !new RegExp('id="' + id + '"').test(imgJs));
+  ok(imgMiss.length === 0, 'pc-image.js 模板含影像新控件 id（' + imgIds.length + ' 个）', imgMiss.join(','));
+  ok(/DEFAULT_STEPS = 4/.test(imgJs) && /DEFAULT_CFG = 1\.0/.test(imgJs) && /id="imSteps"[^>]*value="4"/.test(imgJs) && /id="imCfg"[^>]*value="1"/.test(imgJs), 'MOSS 默认步数/CFG 展示 = 4 / 1.0');
+  ok(/DEFAULT_MOSS_LORA = \{ name: 'moss\\\\MossM4lfoid\.qkvsplit\.safetensors', strength: 0\.6 \}/.test(imgJs) && /loraSel: defaultLoraSel\(\)/.test(imgJs), 'MOSS 默认 LoRA = Malfoid 0.6（默认勾选）');
+  ok(/isDefaultMossLoras\(g\.loras\)/.test(imgJs) && /不传 loras/.test(imgJs), 'MOSS 默认（仅 Malfoid 0.6）body 不带 loras → 后端走旧默认规则');
+  ok(/h3Steps: 4/.test(imgJs) && /class="im-chip is-on" data-h3steps="4" aria-pressed="true"/.test(imgJs) && /class="im-chip" data-h3steps="8" aria-pressed="false"/.test(imgJs) && /speedShown = \(S\.h3Mode === 'r2v'\) \? '4'/.test(imgJs) && /steps: \(S\.h3Mode === 'r2v'\) \? 4/.test(imgJs), 'H3 默认速度档 = 4 步（chip is-on 同步）；r2v 固定 4 步');
+  ok(/kind: video \? 'video' : 'image'/.test(imgJs) && /video_url: it\.video_url \? String\(it\.video_url\) : ''/.test(imgJs) && /engine: j\.engine \|\| p\.engine \|\| 'moss'/.test(imgJs), 'normItem/makeCurrent 保留 engine/kind/video_url，h3 兜底 video');
+  ok(/fmt=mp4/.test(imgJs) && /&w=640/.test(imgJs) && !/生成超时了（超过 10 分钟）/.test(imgJs) && /生成超时了（超过 30 分钟）/.test(imgJs), '视频播放走 fmt=mp4 + poster w=640；超时文案 30 分钟');
 }
 
 /* ============================ CDP 浏览器 ============================ */
@@ -263,7 +276,7 @@ async function scenarioShell(page, base) {
   ok(await page.eval('window.innerWidth === 390'), 'CDP 视口真实 innerWidth=390', await page.eval('window.innerWidth'));
   ok(await page.eval('document.documentElement.scrollWidth === window.innerWidth'), '390 初始无横向溢出', await page.eval('document.documentElement.scrollWidth + "/" + window.innerWidth'));
   const labels = await page.eval("Array.prototype.map.call(document.querySelectorAll('#bvNav .bvnav__item'), function(n){return n.textContent.replace(/\\s+/g,'').trim()}).join(',')");
-  ok(labels === '对话,生图,任务,资料,电脑', '底栏 5 项文字 = 对话/生图/任务/资料/电脑', labels);
+  ok(labels === '对话,影像,任务,资料,电脑', '底栏 5 项文字 = 对话/影像/任务/资料/电脑', labels);
   const geo = await page.eval("(function(){var r=[];var it=document.querySelectorAll('#bvNav .bvnav__item');for(var i=0;i<it.length;i++){var b=it[i].getBoundingClientRect();r.push({l:Math.round(b.left),r:Math.round(b.right),t:Math.round(b.top),w:Math.round(b.width),h:Math.round(b.height)});}var nb=document.getElementById('bvNav').getBoundingClientRect();return {items:r,nav:{t:Math.round(nb.top),b:Math.round(nb.bottom),h:Math.round(nb.height),w:Math.round(nb.width)}};})()");
   ok(geo.items.length === 5 && geo.items.every((x) => x.l >= -0.5 && x.r <= 390.5 && x.w > 40), '5 个底栏项全部在 390 视口内', JSON.stringify(geo.items));
   ok(geo.items.every((x) => x.h >= 48), '每个底栏项触控高度 ≥48px', JSON.stringify(geo.items.map((x) => x.h)));
@@ -284,7 +297,7 @@ async function scenarioShell(page, base) {
   ok(!NO_SHOTS && await shot(page, 'chat'), '截图 chat_390');
   // image
   await page.eval("document.querySelector('#bvNav [data-view=image]').click()"); await sleep(350);
-  ok(await page.eval("!document.getElementById('imageView').hidden && document.getElementById('chatView').hidden && document.getElementById('composer').hidden && document.getElementById('topTitle').textContent==='生图' && !document.getElementById('topTitle').hidden && document.getElementById('sessMenuBtn').hidden && document.getElementById('newChatBtn').hidden"), '切生图：视图/composer/标题/顶栏按钮正确');
+  ok(await page.eval("!document.getElementById('imageView').hidden && document.getElementById('chatView').hidden && document.getElementById('composer').hidden && document.getElementById('topTitle').textContent==='影像' && !document.getElementById('topTitle').hidden && document.getElementById('sessMenuBtn').hidden && document.getElementById('newChatBtn').hidden"), '切影像：视图/composer/标题/顶栏按钮正确');
   ok(await page.eval("document.querySelector('#bvNav [data-view=image]').getAttribute('aria-current')==='page' && document.querySelector('#bvNav [data-view=image]').classList.contains('is-on')"), '切生图：底栏高亮+aria-current');
   // tasks
   await page.eval("document.querySelector('#bvNav [data-view=tasks]').click()"); await sleep(350);

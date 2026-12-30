@@ -191,7 +191,7 @@ def propose_deterministic(days=30):
 # ---------------------------------------------------------------- 模型候选（可选）
 
 LLM = "http://127.0.0.1:18102/v1/chat/completions"
-LLM_MODEL = "qwen36"
+LLM_MODEL = "qwen4"
 
 PROMPT = """你是规则建议器。基于下面的**真实流水证据**，提出至多 2 条可执行的监控规则。
 

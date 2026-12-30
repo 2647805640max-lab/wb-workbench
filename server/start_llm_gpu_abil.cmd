@@ -1,4 +1,5 @@
 @echo off
+REM [DEPRECATED 2026-12-29] Qwen3.6 weights were deleted; this script cannot start. Production path: start_llm_gpu_strata.cmd (Strata preset qwen4-abl-128k).
 REM ============================================================
 REM 破限版（abliterated）—— Qwen3.6-35B-A3B / Huihui abliterated
 REM 与 start_llm_gpu.cmd 同为 drop-in 替换：alias 与端口不变，

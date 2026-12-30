@@ -1,6 +1,16 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""scripts/test_security_apk_20261228.py — vc91 安全收口可复跑校验（task-9）
+"""scripts/test_security_apk_20261228.py — 安全收口可复跑校验（vc91 引入；2026-12-29 task-9 参数化）
+
+2026-12-29 参数化（task-9）：
+  * 版本期望不再写死 vc91/0.0.10 —— 默认从被测 APK 的 aapt2 badging 自动识别，或 --vc/--vn 显式指定；
+    源码树 apktool.yml / pc-core.js C.VERSION / WB_UI_BUILD 只记录并做格式校验（可用 --ui-version/--ui-build 强制）。
+  * vc91 构建快照只对 vc91 APK 做比对；任何版本都校验「APK assets/ui == 当前源码树 __逐文件 sha256__」。
+  * vc90 token canary 过期（hits=0）记 SKIP 而非 FAIL；扫描器有效性改用「临时 zip 注入 token」自检证明。
+  * NSC 契约按 SS-09 更新：base=false、loopback 明文、其它明文域名仅限允许清单；不再要求「恰为 3 个 domain」。
+  * --apk 跨盘（E:）不再 ValueError（display_path 回退绝对路径）。
+  安全断言全部保留：token 0 命中、无 DEF_TOKEN、load() vault 缺失 return null、usesCleartextTraffic=false、
+  AXML 资源引用/NSC、apksigner 证书、zipalign、jadx（可选）、真机段（--no-device 关）。
 
 做四类校验（token 值只从 config.json 读取到内存，**绝不打印**，只打印长度/sha256 前 12 位/命中次数）：
   A. 源码树 _phone_pull/wb_dec_vc87：token 字节出现 0 次；PcChat.smali 无 DEF_TOKEN，load() 的 vault 缺失回退改为 return null；
@@ -42,8 +52,16 @@ BUILD_TOOLS = r"<ANDROID_SDK>"
 JADX_BAT = r"<TOOLS_DIR>\jadx\bin\jadx.bat"
 ADB_SERIAL = os.environ.get("WB_ADB_SERIAL", "7b557194")
 EXPECTED_CERT_SHA256 = "0ff975c7980d31a0405b0569e53d5e3d2bbdc655b4781c396ea805654c9ec6f4"
-EXPECTED_VC, EXPECTED_VN = "91", "0.0.10"
+# 2026-12-29 task-9：版本期望参数化。旧的 `EXPECTED_VC, EXPECTED_VN = "91", "0.0.10"` 在 vc94+ 上
+# 造出 6 个假 FAIL（apktool.yml/pc-core/C.VERSION/WB_UI_BUILD/badging 等）。现在默认从被测 APK 的
+# aapt2 badging 自动识别期望版本，也可用 --vc/--vn 显式指定；安全断言（token 0 命中 / 证书 / zipalign /
+# Manifest/NSC / 扫描器自检 / jadx）一个不少。
+EXPECTED_VC, EXPECTED_VN = None, None            # main() 填入（自动识别或 --vc/--vn）
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+# SS-09（fix 阶段）：NSC 除 loopback 外，只允许为"历史硬编码明文"的域名开 domain-config。
+# 见 findings/shell-static.md SS-09：新闻快照 100.64.0.1 + 三个 tracker 域。若改走 https，则只剩 loopback。
+NSC_LOOPBACK = ["127.0.0.1", "localhost", "::1"]
+NSC_ALLOWED_EXTRA = ["100.64.0.1", "tracker.opentrackr.org", "tracker.openbittorrent.com", "tracker.dler.org"]
 
 PASS = 0
 FAIL = 0
@@ -67,6 +85,19 @@ def skip(name, why=""):
     global SKIP
     SKIP += 1
     print("SKIP " + name + ((" | " + why) if why else ""))
+
+
+def info(msg):
+    """不计 PASS/FAIL 的提示（非安全断言、或期望未显式指定时的事实记录）。"""
+    print("INFO " + msg)
+
+
+def display_path(p):
+    """os.path.relpath 在跨盘时抛 ValueError（E: APK vs C: ROOT）——同盘才取相对路径。"""
+    try:
+        return os.path.relpath(p, ROOT)
+    except ValueError:
+        return os.path.abspath(p)
 
 
 def sha256_bytes(b):
@@ -195,8 +226,56 @@ def axml_domains(events):
     return domains
 
 
+def nsc_groups_from_source(root):
+    groups = []
+    for dc in root.findall("domain-config"):
+        groups.append((dc.attrib.get("cleartextTrafficPermitted"),
+                       [(d.text or "").strip() for d in dc.findall("domain")]))
+    return groups
+
+
+def nsc_groups_from_axml(events):
+    groups = []
+    cur = None
+    curdom = None
+    for kind, name, attrs in events:
+        if kind == "start" and name == "domain-config":
+            cur = {"cleartext": dict(attrs).get("cleartextTrafficPermitted"), "domains": []}
+            groups.append(cur)
+        elif kind == "end" and name == "domain-config":
+            cur = None
+        elif kind == "start" and name == "domain" and cur is not None:
+            curdom = ""
+        elif kind == "text" and curdom is not None:
+            curdom += name
+        elif kind == "end" and name == "domain" and cur is not None and curdom is not None:
+            if curdom:
+                cur["domains"].append(curdom)
+            curdom = None
+    return [(g["cleartext"], g["domains"]) for g in groups]
+
+
+def nsc_group_checks(groups, label):
+    """SS-09 之后的 NSC 契约：base=false；loopback 允许明文；其它明文域名必须在允许清单内。"""
+    ct_true = [doms for ct, doms in groups if ct == "true"]
+    all_doms = [d for _ct, doms in groups for d in doms]
+    ok(len(ct_true) >= 1, "%s：至少一个 domain-config cleartextTrafficPermitted=true" % label, "groups=%r" % groups)
+    if ct_true:
+        flat = [d for doms in ct_true for d in doms]
+        missing = [d for d in NSC_LOOPBACK if d not in flat]
+        ok(not missing, "%s：loopback 在明文白名单内（127.0.0.1/localhost/::1）" % label, "got=%r missing=%r" % (flat, missing))
+        outside = sorted(set(flat) - set(NSC_LOOPBACK) - set(NSC_ALLOWED_EXTRA))
+        ok(not outside, "%s：明文域名仅限 loopback + SS-09 允许清单（100.64.0.1 / 3 个 tracker）" % label, "outside=%r" % outside)
+        info("%s：loopback 之外的明文域名 = %r" % (label, sorted(set(flat) - set(NSC_LOOPBACK))))
+    else:
+        ok(False, "%s：loopback 在明文白名单内（127.0.0.1/localhost/::1）" % label, "no cleartext=true domain-config")
+        ok(False, "%s：明文域名仅限 loopback + SS-09 允许清单" % label, "no cleartext=true domain-config")
+    ok(all(d in set(NSC_LOOPBACK) | set(NSC_ALLOWED_EXTRA) for d in all_doms),
+       "%s：所有 domain 条目都在已知范围内" % label, "domains=%r" % all_doms)
+
+
 # ------------------------------------------------------------------ A. source tree
-def scan_source(token):
+def scan_source(token, ui_version=None, ui_build=None):
     print("\n== A. 源码树检查 _phone_pull/wb_dec_vc87 ==")
     variants = [token.encode("utf-8"), token.upper().encode("utf-8")]
     hits = 0
@@ -229,7 +308,7 @@ def scan_source(token):
             instr = mm.group(1).strip()
             ok(instr == "const/4 v0, 0x0", "load() vault 缺失 → 回退只返回 null（不再 new Cfg / 写 token）", "instructions=%r" % instr)
         ok("new-instance v0, Lcom/local/workbench/PcChat$Cfg;" not in body.split(":goto_3")[-1], "load() 回退块不再构造 Cfg")
-        ok("vc91 security" in body or "vc91 security" in sm[: sm.find(".method public static load()")], "PcChat.smali 留安全注释")
+        info("PcChat.smali 安全注释标记存在=%s（注释文案非安全属性，仅记录）" % (("vc91 security" in sm) or ("security" in body.lower())))
 
     man = open(os.path.join(DEC, "AndroidManifest.xml"), encoding="utf-8").read()
     ok(man.count('android:usesCleartextTraffic="false"') == 1, "Manifest 源：usesCleartextTraffic=false ×1")
@@ -243,24 +322,44 @@ def scan_source(token):
     try:
         root = ET.parse(nsc_path).getroot()
         base = root.find("base-config")
-        dc = root.find("domain-config")
         base_attr = base.attrib.get("cleartextTrafficPermitted") if base is not None else None
-        dc_attr = dc.attrib.get("cleartextTrafficPermitted") if dc is not None else None
-        doms = [d.text for d in dc.findall("domain")] if dc is not None else []
         ok(root.tag == "network-security-config" and base_attr == "false", "源 NSC：base-config cleartextTrafficPermitted=false", "attr=%r" % base_attr)
-        ok(dc_attr == "true", "源 NSC：domain-config cleartextTrafficPermitted=true", "attr=%r" % dc_attr)
-        ok(doms == ["127.0.0.1", "localhost", "::1"], "源 NSC：domain 恰为 127.0.0.1 / localhost / ::1", "domains=%r" % doms)
+        groups = nsc_groups_from_source(root)
+        nsc_group_checks(groups, "源 NSC")
+        doms_all = [d for _ct, doms in groups for d in doms]
+        dom_attrs = [d.attrib for dc in root.findall("domain-config") for d in dc.findall("domain")]
+        ok(all(a.get("includeSubdomains") == "false" for a in dom_attrs) and len(dom_attrs) == len(doms_all),
+           "源 NSC：所有 domain 均 includeSubdomains=false", "domains=%r" % doms_all)
     except Exception as e:  # noqa: BLE001
         ok(False, "源 NSC 解析", repr(e))
 
+    # ---- 版本 / UI 构建号：期望来自被测 APK（main 自动识别或 --vc/--vn 指定），不再写死 vc91/0.0.10 ----
+    # 说明：native-fix 的 build_vc96.py 在构建时把 apktool.yml 设 96/0.0.15、构建完恢复 95/0.0.14（见 FIX-BRIEF §E.10），
+    # 所以源码树 apktool.yml 与产物版本不一致是**预期的**，只作 INFO（显式 --expect-source-vc 时才强制）。
+    print("\n-- 源码版本信息（仅记录；APK 版本以 badging 校验为准） --")
     yml = open(os.path.join(DEC, "apktool.yml"), encoding="utf-8").read()
-    ok(re.search(r"^  versionCode: 91$", yml, re.M) is not None, "apktool.yml versionCode=91")
-    ok(re.search(r"^  versionName: 0\.0\.10$", yml, re.M) is not None, "apktool.yml versionName=0.0.10")
+    myc = re.search(r"^  versionCode:\s*(\S+)\s*$", yml, re.M)
+    myn = re.search(r"^  versionName:\s*(\S+)\s*$", yml, re.M)
+    info("apktool.yml versionCode=%s versionName=%s（APK 期望 %s/%s；构建后恢复策略允许不同）"
+         % (myc.group(1) if myc else "?", myn.group(1) if myn else "?", EXPECTED_VC, EXPECTED_VN))
+    ok(bool(myc and myn), "apktool.yml 可解析出 versionCode/versionName")
     core = open(os.path.join(DEC, "assets", "ui", "pc-core.js"), encoding="utf-8").read()
     mv = re.search(r"C\.VERSION = '([^']+)'", core)
     mb = re.search(r"WB_UI_BUILD = '([^']+)'", core)
-    ok(bool(mv and mv.group(1) == EXPECTED_VN), "pc-core.js C.VERSION=0.0.10", "got=%s" % (mv.group(1) if mv else "?"))
-    ok(bool(mb and mb.group(1).startswith("2026-12-29.2")), "pc-core.js WB_UI_BUILD=2026-12-29.2*", "got=%s" % (mb.group(1) if mb else "?"))
+    # UI 版本独立于 App versionName（FIX-BRIEF §F：App 0.0.15 时 UI 仍可为 0.0.14），因此默认只记录；
+    # 要强制时传 --ui-version / --ui-build。
+    if ui_version:
+        ok(bool(mv and mv.group(1) == ui_version), "pc-core.js C.VERSION=%s（--ui-version 指定）" % ui_version,
+           "got=%s" % (mv.group(1) if mv else "?"))
+    else:
+        ok(bool(mv and re.fullmatch(r"\d+\.\d+\.\d+", mv.group(1) or "")),
+           "pc-core.js C.VERSION 存在且为 x.y.z 格式（值由 --ui-version 可选指定）", "got=%s" % (mv.group(1) if mv else "?"))
+    if ui_build:
+        ok(bool(mb and mb.group(1).startswith(ui_build)), "pc-core.js WB_UI_BUILD 以 %s 开头（--ui-build 指定）" % ui_build,
+           "got=%s" % (mb.group(1) if mb else "?"))
+    else:
+        ok(bool(mb and re.fullmatch(r"\d{4}-\d{2}-\d{2}\.\d+", mb.group(1) or "")),
+           "pc-core.js WB_UI_BUILD 存在且为 YYYY-MM-DD.N 格式", "got=%s" % (mb.group(1) if mb else "?"))
 
 
 # ------------------------------------------------------------------ B. APK
@@ -280,7 +379,26 @@ def scan_zip_token(path, variants):
     return z.namelist(), total, hit_entries
 
 
-def check_apk(apk, token, do_jadx=True):
+def scan_zip_token_selftest(token):
+    """扫描器有效性自检：临时 zip 里注入 token 必须被 scan_zip_token 命中。
+
+    替代已过期的 vc90 canary（旧包里的旧 token 早已轮换，hits=0 不代表扫描器坏）。不打印 token。"""
+    fd, p = tempfile.mkstemp(prefix="vc91_sec_canary_", suffix=".zip")
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(p, "w") as zf:
+            zf.writestr("classes.dex", b"canary-prefix:" + token.encode("utf-8") + b":suffix")
+            zf.writestr("assets/noise.txt", b"nothing to see here")
+        _, total, hits = scan_zip_token(p, [token.encode("utf-8"), token.upper().encode("utf-8")])
+        return total > 0, "hits=%d entries=%s" % (total, [n for n, _c in hits])
+    finally:
+        try:
+            os.unlink(p)
+        except OSError:
+            pass
+
+
+def check_apk(apk, token, do_jadx=True, snapshot=None):
     print("\n== B. 产物 APK 检查 ==")
     if not os.path.isfile(apk):
         ok(False, "APK 存在", apk)
@@ -290,21 +408,46 @@ def check_apk(apk, token, do_jadx=True):
     dex = [n for n in names if n.endswith(".dex")]
     ok(total == 0, "APK 全条目 token 字节出现 0 次", "entries=%d dex=%s hits=%d hit_entries=%s" % (len(names), dex, total, hit_entries[:5]))
     ok(len(dex) >= 1, "APK 含 dex", ",".join(dex))
+    st_ok, st_detail = scan_zip_token_selftest(token)
+    ok(st_ok, "扫描器自检：注入 token 的临时 zip 能命中", st_detail)
 
     # vc90 baseline proves the scanner detects the old leak
     if os.path.isfile(VC90_APK):
         _, t90, he90 = scan_zip_token(VC90_APK, variants)
-        ok(t90 > 0, "基线对照：vc90 旧包命中 token（证明扫描器有效，只报计数）", "vc90 hits=%d entries=%s" % (t90, [(n, c) for n, c in he90]))
+        if t90 > 0:
+            ok(True, "基线对照：vc90 旧包命中 token（只报计数）", "vc90 hits=%d" % t90)
+        else:
+            skip("基线对照：vc90 旧包命中 token",
+                 "vc90 hits=0 —— 旧包里的旧 token 已轮换，canary 夹具过期（非缺陷）；扫描器有效性由上面的注入自检证明")
     else:
         skip("vc90 基线对照", "wb_vc90_signed.apk 不存在")
 
-    # assets/ui vs BUILD SNAPSHOT manifest
-    # 说明：另一会话（UI-REF/PHONE-UI-REDESIGN）在构建后仍并发改 assets/ui，故以构建快照清单为准；
-    # 与 live 源码树的差异只作 INFO 打印，不计 FAIL（lead 2026-12-28 指示）。
+    # ---- assets/ui：版本无关的硬校验 —— APK 内 assets/ui 必须与当前源码树（DEC/assets/ui）逐文件 sha256 一致 ----
+    # 2026-12-29 task-9：旧行为只和 vc91 构建快照比，结果在 vc94+ 上把"UI 已演进"误报成 6 个 sha_diff。
+    # 现在对任何版本都校验 APK==源码树；vc91 构建快照仅在测 vc91 时继续做原有比对，其余版本记 SKIP。
     z = zipfile.ZipFile(apk)
-    if os.path.isfile(SNAP_MANIFEST):
-        man = json.load(open(SNAP_MANIFEST, encoding="utf-8"))
-        snap_files = {x["name"]: x for x in man["ui_files"]}
+    apk_ui = sorted(n[len("assets/ui/"):] for n in names if n.startswith("assets/ui/") and not n.endswith("/"))
+    ui_live_root = os.path.join(DEC, "assets", "ui")
+    live_ui = []
+    for dp, _dn, fns in os.walk(ui_live_root):
+        for fn in fns:
+            live_ui.append(os.path.relpath(os.path.join(dp, fn), ui_live_root).replace(os.sep, "/"))
+    live_ui = sorted(live_ui)
+    missing_in_apk = [f for f in live_ui if f not in apk_ui]
+    extra_in_apk = [f for f in apk_ui if f not in live_ui]
+    ui_diff = []
+    for f in live_ui:
+        if f in apk_ui and sha256_file(os.path.join(ui_live_root, f.replace("/", os.sep))) != sha256_bytes(z.read("assets/ui/" + f)):
+            ui_diff.append((f, "sha_diff"))
+    ok(not missing_in_apk and not extra_in_apk and not ui_diff,
+       "APK assets/ui 与当前源码树逐文件 sha256 一致",
+       "apk_files=%d live_files=%d missing_in_apk=%s extra_in_apk=%s sha_diff=%s"
+       % (len(apk_ui), len(live_ui), missing_in_apk[:10], extra_in_apk[:10], ui_diff[:10]))
+
+    ui_snapshot = snapshot or SNAP_MANIFEST
+    if os.path.isfile(ui_snapshot):
+        man = json.load(open(ui_snapshot, encoding="utf-8"))
+        snap_files = {x["name"]: x for x in man.get("ui_files", [])}
         mismatch = []
         for f, meta in sorted(snap_files.items()):
             try:
@@ -314,35 +457,32 @@ def check_apk(apk, token, do_jadx=True):
                 continue
             if sha256_bytes(apk_data) != meta["sha256"]:
                 mismatch.append((f, "sha_diff"))
-        apk_ui = sorted(n[len("assets/ui/"):] for n in names if n.startswith("assets/ui/") and not n.endswith("/"))
-        extra = [f for f in apk_ui if f not in snap_files]
-        ok(not mismatch, "APK assets/ui 与构建快照逐文件 sha256 一致",
-           "snapshot=%s files=%d bytes=%d mismatch=%s" % (man.get("generated_at"), len(snap_files), man.get("ui_total_bytes", 0), mismatch))
-        ok(not extra, "APK assets/ui 无快照外多余文件", "extra=%s" % extra)
-        # 安全相关源文件（不属 UI 改版范围）必须与快照一致
-        sec_diff = []
-        for rel, meta in sorted(man.get("security_files", {}).items()):
-            live_p = os.path.join(DEC, rel)
-            if not os.path.isfile(live_p) or sha256_file(live_p) != meta["sha256"]:
-                sec_diff.append(rel)
-        ok(not sec_diff, "安全相关源文件（PcChat.smali/Manifest/NSC/apktool.yml）仍与构建快照一致", "diff=%s" % sec_diff)
-        # live-tree divergence: informational only
-        ui_live = os.path.join(DEC, "assets", "ui")
-        live_diff = []
-        for f, meta in sorted(snap_files.items()):
-            lp = os.path.join(ui_live, f)
-            if not os.path.isfile(lp):
-                live_diff.append(f + ":missing")
-            elif sha256_file(lp) != meta["sha256"]:
-                live_diff.append(f + ":changed")
-        print("INFO live assets/ui 与构建快照差异（并发 UI 会话，不计 FAIL）：%d 个文件 %s" % (len(live_diff), live_diff[:10]))
+        if str(EXPECTED_VC) == "91":
+            ok(not mismatch, "APK assets/ui 与 vc91 构建快照逐文件 sha256 一致",
+               "snapshot=%s files=%d bytes=%d mismatch=%s" % (man.get("generated_at"), len(snap_files), man.get("ui_total_bytes", 0), mismatch))
+            extra = [f for f in apk_ui if f not in snap_files]
+            ok(not extra, "APK assets/ui 无快照外多余文件", "extra=%s" % extra)
+            # 安全相关源文件（不属 UI 改版范围）必须与快照一致
+            sec_diff = []
+            for rel, meta in sorted(man.get("security_files", {}).items()):
+                live_p = os.path.join(DEC, rel)
+                if not os.path.isfile(live_p) or sha256_file(live_p) != meta["sha256"]:
+                    sec_diff.append(rel)
+            ok(not sec_diff, "安全相关源文件（PcChat.smali/Manifest/NSC/apktool.yml）仍与构建快照一致", "diff=%s" % sec_diff)
+        else:
+            skip("APK assets/ui 与 vc91 构建快照一致",
+                 "构建快照仅对应 vc91（%s）；vc%s 改由上面『APK assets/ui == 源码树』校验；与 vc91 快照差异 %d 个文件 %s"
+                 % (man.get("generated_at"), EXPECTED_VC, len(mismatch), [m[0] for m in mismatch][:10]))
+            skip("安全相关源文件仍与 vc91 构建快照一致",
+                 "快照为 vc91；vc%s 的安全断言由本脚本其余静态检查 + shell-static 报告覆盖" % EXPECTED_VC)
     else:
-        skip("APK assets/ui 与构建快照一致", "缺少 %s（先用 sec_snapshot 生成构建快照）" % os.path.basename(SNAP_MANIFEST))
+        skip("APK assets/ui 与构建快照一致", "缺少 %s（--snapshot 可指定历史快照）" % os.path.basename(ui_snapshot))
 
     # badging
     rc, out = tool("aapt2.exe", ["dump", "badging", apk])
     ok(rc == 0 and ("versionCode='%s'" % EXPECTED_VC) in out and ("versionName='%s'" % EXPECTED_VN) in out,
-       "aapt2 badging versionCode=91 / versionName=0.0.10", " ".join(re.findall(r"versionCode='[^']*' versionName='[^']*'", out))[:80])
+       "aapt2 badging versionCode=%s / versionName=%s（期望）" % (EXPECTED_VC, EXPECTED_VN),
+       "actual: " + " ".join(re.findall(r"versionCode='[^']*' versionName='[^']*'", out))[:100])
 
     # cert
     rc, out = tool("apksigner.bat", ["verify", "--print-certs", apk], timeout=120)
@@ -375,13 +515,12 @@ def check_apk(apk, token, do_jadx=True):
         ok(nsc_names == ["res/xml/network_security_config.xml"], "APK 内 NSC 文件路径", "names=%s" % nsc_names)
         ev = parse_axml(z.read("res/xml/network_security_config.xml"))
         base = axml_attrs(ev, "base-config")
-        dc = axml_attrs(ev, "domain-config")
-        doms = axml_domains(ev)
         ok(len(base) == 1 and base[0].get("cleartextTrafficPermitted") == "false", "编译后 NSC：base-config cleartextTrafficPermitted=false", "got=%r" % (base[0] if base else None))
-        ok(len(dc) == 1 and dc[0].get("cleartextTrafficPermitted") == "true", "编译后 NSC：domain-config cleartextTrafficPermitted=true", "got=%r" % (dc[0] if dc else None))
-        ok(doms == ["127.0.0.1", "localhost", "::1"], "编译后 NSC：domain 恰为 127.0.0.1 / localhost / ::1", "domains=%r" % doms)
+        groups = nsc_groups_from_axml(ev)
+        nsc_group_checks(groups, "编译后 NSC")
         dom_attrs = axml_attrs(ev, "domain")
-        ok(all(d.get("includeSubdomains") == "false" for d in dom_attrs), "编译后 NSC：三个 domain 均 includeSubdomains=false", "n=%d" % len(dom_attrs))
+        ok(all(d.get("includeSubdomains") == "false" for d in dom_attrs) and len(dom_attrs) >= 3,
+           "编译后 NSC：所有 domain 均 includeSubdomains=false", "n=%d domains=%r" % (len(dom_attrs), [(d.get("includeSubdomains"),) for d in dom_attrs][:8]))
     except Exception as e:  # noqa: BLE001
         ok(False, "编译后 NSC AXML 解析", repr(e))
 
@@ -408,7 +547,7 @@ def check_apk(apk, token, do_jadx=True):
         skip("jadx 反编译检查", "--no-jadx 或 jadx 不存在")
 
     print("\n-- 产物哈希 --")
-    print("APK %s | bytes=%d | sha256=%s" % (os.path.relpath(apk, ROOT), os.path.getsize(apk), sha256_file(apk)))
+    print("APK %s | bytes=%d | sha256=%s" % (display_path(apk), os.path.getsize(apk), sha256_file(apk)))
     for f in ["PcChat.smali", "AndroidManifest.xml"]:
         p = os.path.join(DEC, "smali", "com", "local", "workbench", f) if f.endswith(".smali") else os.path.join(DEC, f)
         print("SRC %s | bytes=%d | sha256=%s" % (f, os.path.getsize(p), sha256_file(p)))
@@ -527,19 +666,60 @@ def check_device(apk, port=18791):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--apk", default=DEFAULT_APK)
+    ap.add_argument("--apk", default=None,
+                    help="被测 APK；缺省依次取 _phone_pull/wb_vc96_signed.apk、wb_vc95_signed.apk、wb_vc91_signed.apk 中第一个存在的")
     ap.add_argument("--no-device", action="store_true")
     ap.add_argument("--no-jadx", action="store_true")
     ap.add_argument("--port", type=int, default=18791)
+    ap.add_argument("--vc", default=None, help="期望 versionCode；缺省从被测 APK 的 aapt2 badging 自动识别")
+    ap.add_argument("--vn", default=None, help="期望 versionName；缺省从被测 APK 的 aapt2 badging 自动识别")
+    ap.add_argument("--ui-version", default=None, help="可选：强制 pc-core.js C.VERSION 等于该值（缺省只查格式并记录）")
+    ap.add_argument("--ui-build", default=None, help="可选：强制 pc-core.js WB_UI_BUILD 以该前缀开头（缺省只查格式并记录）")
+    ap.add_argument("--snapshot", default=SNAP_MANIFEST, help="vc91 构建快照 manifest（只在测 vc91 APK 时用于比对）")
     args = ap.parse_args()
+    apk = args.apk
+    if not apk:
+        for cand in ("wb_vc96_signed.apk", "wb_vc95_signed.apk", "wb_vc91_signed.apk"):
+            p = os.path.join(PULL, cand)
+            if os.path.isfile(p):
+                apk = p
+                break
+        apk = apk or DEFAULT_APK
+    apk = os.path.abspath(apk)
     token = load_token()
+    print("test_security_apk_20261228 · task-9 参数化版：APK=%s" % display_path(apk))
+    if not os.path.isfile(apk):
+        print("ERROR APK 不存在：%s" % apk)
+        sys.exit(2)
     print("token fingerprint: len=%d sha256[:12]=%s (value never printed)" % (len(token), hashlib.sha256(token.encode()).hexdigest()[:12]))
-    scan_source(token)
-    check_apk(os.path.abspath(args.apk), token, do_jadx=not args.no_jadx)
+
+    # 版本期望：CLI 显式值优先；否则从 APK badging 自动识别（vc94 → 94/0.0.13，vc96 → 96/0.0.15 ...）
+    global EXPECTED_VC, EXPECTED_VN
+    rc, out = tool("aapt2.exe", ["dump", "badging", apk])
+    mv = re.search(r"versionCode='(\d+)'", out) if rc == 0 else None
+    mn = re.search(r"versionName='([^']+)'", out) if rc == 0 else None
+    det_vc = mv.group(1) if mv else None
+    det_vn = mn.group(1) if mn else None
+    EXPECTED_VC = args.vc or det_vc
+    EXPECTED_VN = args.vn or det_vn
+    if not (EXPECTED_VC and EXPECTED_VN):
+        print("ERROR 无法从 APK badging 识别版本（rc=%d），请用 --vc/--vn 显式指定" % rc)
+        sys.exit(2)
+    print("版本期望：versionCode=%s versionName=%s（来源：%s）"
+          % (EXPECTED_VC, EXPECTED_VN, "CLI" if (args.vc or args.vn) else "APK badging 自动识别"))
+    if det_vc or det_vn:
+        info("APK 实际 badging：versionCode=%s versionName=%s" % (det_vc, det_vn))
+    if args.vc and det_vc and det_vc != args.vc:
+        info("CLI --vc=%s 与 APK 实际 versionCode=%s 不同（将以期望值为准判 FAIL）" % (args.vc, det_vc))
+    if args.vn and det_vn and det_vn != args.vn:
+        info("CLI --vn=%s 与 APK 实际 versionName=%s 不同（将以期望值为准判 FAIL）" % (args.vn, det_vn))
+
+    scan_source(token, ui_version=args.ui_version, ui_build=args.ui_build)
+    check_apk(apk, token, do_jadx=not args.no_jadx, snapshot=args.snapshot)
     if args.no_device:
         skip("真机检查", "--no-device")
     else:
-        check_device(os.path.abspath(args.apk), port=args.port)
+        check_device(apk, port=args.port)
     print("\n==== 汇总：PASS %d / FAIL %d / SKIP %d ====" % (PASS, FAIL, SKIP))
     if FAILED:
         print("失败项：\n - " + "\n - ".join(FAILED))

@@ -88,7 +88,7 @@ def phone_cfg() -> str:
     return out
 
 
-def set_phone_base(base, model="qwen36"):
+def set_phone_base(base, model="qwen4"):
     """改手机本地配置并重启 App。token 只走本地 adb，不进公开仓库。"""
     token = ""
     cur = phone_cfg()
@@ -169,7 +169,7 @@ def cmd_finish():
 
     # 3) 发布到 GitHub 地址分发（手机在外面换网也能发现）
     run([sys.executable, str(HERE / "publish_endpoint.py"), "--base", base,
-         "--model", "qwen36", "--no-push"], timeout=90)
+         "--model", "qwen4", "--no-push"], timeout=90)
     log("已把 Tailscale 地址发布到 GitHub（wb-bridge/endpoint.json）")
 
     # 4) 手机侧验证（走 adb 让它 curl 一下自己的 base）

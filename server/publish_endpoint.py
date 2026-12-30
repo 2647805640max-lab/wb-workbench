@@ -129,7 +129,7 @@ def build_candidates(base):
     return cands
 
 
-def publish(base, model="qwen36"):
+def publish(base, model="qwen4"):
     payload = {
         "base": base,
         "model": model,
@@ -158,7 +158,7 @@ def publish(base, model="qwen36"):
     return payload
 
 
-def push_phone(base, model="qwen36"):
+def push_phone(base, model="qwen4"):
     """把完整配置（含 token）推到手机本地笔记库。token 只走本地，不进仓库。"""
     if not Path(ADB).exists():
         log("adb 不存在，跳过推送")
@@ -189,7 +189,7 @@ def push_phone(base, model="qwen36"):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", required=True)
-    ap.add_argument("--model", default="qwen36")
+    ap.add_argument("--model", default="qwen4")
     ap.add_argument("--no-push", action="store_true")
     args = ap.parse_args()
     # 2026-12-08 审计 P0-4：没有 GitHub 凭据就**明确失败**，不要拿空 token 去试（会被 401 掩盖成「网络问题」）

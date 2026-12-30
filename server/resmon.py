@@ -152,7 +152,8 @@ def vram_mb(timeout=3):
         p = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.used,memory.total",
              "--format=csv,noheader,nounits"],
-            capture_output=True, timeout=timeout, text=True)
+            capture_output=True, timeout=timeout, text=True,
+            creationflags=0x08000000)
         if p.returncode != 0:
             return None, None
         first = (p.stdout or "").strip().splitlines()[0]
